@@ -23,3 +23,9 @@ If you already use the manually installed integration, use your existing integra
 A Gen 1 panel with vendor firmware needs to be flashed over USB using the SmartWay Gen 1 provisioning image. For subsequent OTA updates, place the signed release manifest and matching binary in Home Assistant's `config/smartway_esp32_panel_releases` directory, then use the panel's **Firmware** tab.
 
 The optional [Area Lighting Scenes integration](https://github.com/Hollako/area-lighting-scenes) adds shared lighting presets to area pages. You can also configure native Home Assistant scenes from the **Display** tab.
+
+## Back up or replace a panel
+
+Home Assistant stores panel settings and photos by panel ID. If a panel fails, leave its entry in SmartWay Panel. Flash a compatible replacement if needed, enter the same panel ID, and connect it to the same MQTT broker. Home Assistant sends the saved layout when the replacement connects.
+
+For a replacement with a different ID, open the original panel in **SmartWay Panel → Display** and select **Download backup**. Connect the replacement so it appears in SmartWay Panel, select it, and choose **Restore backup**. Confirm that you want to replace its saved settings and photos. The file includes the saved area and widget bindings, scene assignments, display settings, and Home and area photos. Area and entity references belong to the Home Assistant installation that created the backup.

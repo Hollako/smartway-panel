@@ -405,7 +405,7 @@ class Panel:
         photo_key = f"{DOMAIN}.photos.{entry.entry_id}"
         if panel_id != LEGACY_ID:
             photo_key = f"{photo_key}.{panel_id}"
-        self.photo_store = Store(hass, 1, photo_key)
+        self.photo_store = Store(hass, 1, photo_key, atomic_writes=True)
         self.photos = {}
         self.photo_retry = {}
         self.home_photo_key = None
@@ -988,9 +988,7 @@ SCENES_PAGE_SETTINGS = {
     vol.Required("scenes"): vol.All([PANEL_SCENE], vol.Length(max=MAX_PAGE_SCENES)),
 }
 
-@websocket_api.websocket_command({
-    vol.Required("type"): f"{DOMAIN}/editor",
-    PANEL_FIELD: PANEL_VALUE,
+DISPLAY_SETTINGS = {
     vol.Optional("screen_off_seconds"): vol.Any(0, vol.All(int, vol.Range(min=15, max=86400))),
     vol.Optional("click_sound"): bool,
     vol.Optional("home_columns"): vol.In((0, 2, 3)),
@@ -1003,35 +1001,56 @@ SCENES_PAGE_SETTINGS = {
         vol.Required("weather"): vol.Any("", vol.Match(r"^weather\.[a-z0-9_]+$")),
         vol.Optional("clock_format", default="24h"): vol.In(("12h", "24h")),
     },
+}
+PANEL_BINDING = {
+    vol.Optional("scenes_page"): SCENES_PAGE_SETTINGS,
+    vol.Required("pages"): vol.All([{
+        vol.Required("area"): str,
+        vol.Optional("scenes"): vol.All([PANEL_SCENE], vol.Length(max=MAX_SCENES)),
+        vol.Required("widgets"): vol.All([{
+            vol.Required("entity"): str,
+            vol.Required("label"): vol.All(str, vol.Length(max=36)),
+            vol.Optional("remote_device"): vol.All(str, vol.Length(max=80)),
+            vol.Optional("hvac_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
+            vol.Optional("fan_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
+            vol.Optional("swing_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
+            vol.Optional("swing_horizontal_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
+            vol.Optional("preset_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
+            vol.Optional("ac_buttons"): vol.All([{
+                vol.Required("label"): vol.All(str, vol.Strip, vol.Length(min=1, max=20)),
+                vol.Required("target"): vol.Match(r"^(switch|light|input_boolean|script|button|input_button)\.[a-z0-9_]+$"),
+            }], vol.Length(max=6)),
+            vol.Optional("remote_keys"): vol.All([{
+                vol.Required("label"): vol.All(str, vol.Length(max=5)),
+                vol.Required("command"): vol.All(str, vol.Length(max=120)),
+            }], vol.Length(max=3)),
+        }], vol.Length(max=MAX_WIDGETS)),
+    }], vol.Length(max=MAX_AREAS)),
+}
+
+PANEL_BACKUP_FORMAT = "smartway-panel"
+PANEL_BACKUP_VERSION = 1
+PANEL_BACKUP = vol.Schema({
+    vol.Required("format"): PANEL_BACKUP_FORMAT,
+    vol.Required("version"): PANEL_BACKUP_VERSION,
+    vol.Required("source_panel"): PANEL_VALUE,
+    vol.Required("settings"): {**DISPLAY_SETTINGS, **PANEL_BINDING},
+    vol.Required("photos"): vol.All(
+        {str: vol.All(str, vol.Length(min=PHOTO_BYTES * 4 // 3, max=PHOTO_BYTES * 4 // 3))},
+        vol.Length(max=MAX_AREAS + 1),
+    ),
+})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/editor",
+    PANEL_FIELD: PANEL_VALUE,
+    **DISPLAY_SETTINGS,
     vol.Optional("area_photo"): {
         vol.Required("area"): str,
         vol.Required("pixels"): vol.All(str, vol.Length(max=PHOTO_BYTES * 4 // 3)),
     },
-    vol.Optional("binding"): {
-        vol.Optional("scenes_page"): SCENES_PAGE_SETTINGS,
-        vol.Required("pages"): vol.All([{
-            vol.Required("area"): str,
-            vol.Optional("scenes"): vol.All([PANEL_SCENE], vol.Length(max=MAX_SCENES)),
-            vol.Required("widgets"): vol.All([{
-                vol.Required("entity"): str,
-                vol.Required("label"): vol.All(str, vol.Length(max=36)),
-                vol.Optional("remote_device"): vol.All(str, vol.Length(max=80)),
-                vol.Optional("hvac_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
-                vol.Optional("fan_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
-                vol.Optional("swing_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
-                vol.Optional("swing_horizontal_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
-                vol.Optional("preset_modes"): vol.All([vol.All(str, vol.Length(max=80))], vol.Length(max=32)),
-                vol.Optional("ac_buttons"): vol.All([{
-                    vol.Required("label"): vol.All(str, vol.Strip, vol.Length(min=1, max=20)),
-                    vol.Required("target"): vol.Match(r"^(switch|light|input_boolean|script|button|input_button)\.[a-z0-9_]+$"),
-                }], vol.Length(max=6)),
-                vol.Optional("remote_keys"): vol.All([{
-                    vol.Required("label"): vol.All(str, vol.Length(max=5)),
-                    vol.Required("command"): vol.All(str, vol.Length(max=120)),
-                }], vol.Length(max=3)),
-            }], vol.Length(max=MAX_WIDGETS)),
-        }], vol.Length(max=MAX_AREAS)),
-    },
+    vol.Optional("binding"): PANEL_BINDING,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -1044,6 +1063,91 @@ async def editor(hass, connection, msg):
             connection.send_error(msg["id"], "unknown_panel", "The selected panel was removed")
             return
         await edit_panel(hass, connection, msg, panel)
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/panel_backup",
+    PANEL_FIELD: PANEL_VALUE,
+    vol.Optional("restore"): PANEL_BACKUP,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def panel_backup(hass, connection, msg):
+    panel = selected_panel(hass, connection, msg)
+    if panel is None:
+        return
+    async with panel.lock:
+        if panel.removed:
+            connection.send_error(msg["id"], "unknown_panel", "The selected panel was removed")
+            return
+        backup = msg.get("restore")
+        if backup is None:
+            options = panel.options
+            settings = {field.schema: options[field.schema] for field in DISPLAY_SETTINGS if field.schema in options}
+            settings["pages"] = saved_pages(options)
+            active_areas = {HOME_AREA, *(page["area"] for page in settings["pages"])}
+            connection.send_result(msg["id"], {
+                "format": PANEL_BACKUP_FORMAT,
+                "version": PANEL_BACKUP_VERSION,
+                "source_panel": panel.id,
+                "settings": settings,
+                "photos": {area: photo["pixels"] for area, photo in panel.photos.items() if area in active_areas},
+            })
+            return
+        if panel.firmware.busy:
+            connection.send_error(msg["id"], "panel_busy", "Wait for the firmware update to finish")
+            return
+        try:
+            settings, photos = restore_backup(hass, backup)
+        except ValueError as error:
+            connection.send_error(msg["id"], "invalid_backup", str(error))
+            return
+        old_photos = panel.photos
+        await panel.photo_store.async_save(photos)
+        try:
+            panel.save_options(settings)
+        except Exception:
+            await panel.photo_store.async_save(old_photos)
+            raise
+        panel.photos = photos
+        panel.area = None
+        panel.commands.clear()
+        panel.climate_menu = None
+        panel.scene_feedback = None
+        panel.selected_scenes.clear()
+        panel.listen()
+        try:
+            await panel.publish()
+        except HomeAssistantError:
+            # The next heartbeat will send the restored settings.
+            pass
+        connection.send_result(msg["id"])
+
+
+def restore_backup(hass, backup):
+    """Validate the saved panel layout and rebuild photo IDs from their content."""
+    settings = backup["settings"]
+    pages = settings["pages"]
+    areas = {page["area"] for page in pages}
+    registry = area_registry.async_get(hass)
+    if len(areas) != len(pages) or any(registry.async_get_area(area) is None for area in areas):
+        raise ValueError("The backup references duplicate areas or areas missing from this Home Assistant.")
+    saver = settings.get("screensaver", SCREENSAVER_DEFAULTS)
+    off = settings.get("screen_off_seconds", 0)
+    if saver["mode"] != "off" and off and saver["delay"] >= off:
+        raise ValueError("The backup's screensaver must start before the screen turns off.")
+    if not backup["photos"].keys() <= areas | {HOME_AREA}:
+        raise ValueError("The backup contains a photo outside the saved panel layout.")
+    photos = {}
+    for area, encoded in backup["photos"].items():
+        try:
+            pixels = b64decode(encoded, validate=True)
+        except ValueError as error:
+            raise ValueError("The backup contains an invalid photo.") from error
+        if len(pixels) != PHOTO_BYTES:
+            raise ValueError("The backup contains a photo with invalid dimensions.")
+        photos[area] = {"id": sha256(pixels).hexdigest()[:24], "pixels": encoded}
+    return settings, photos
 
 
 async def edit_panel(hass, connection, msg, panel):
@@ -1254,6 +1358,7 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, list_panels)
     websocket_api.async_register_command(hass, remove_panel)
     websocket_api.async_register_command(hass, editor)
+    websocket_api.async_register_command(hass, panel_backup)
     websocket_api.async_register_command(hass, start_update)
     websocket_api.async_register_command(hass, update_status)
     hass.http.register_view(FirmwareDownload(hass))
@@ -1325,7 +1430,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, "smartway-esp32-panel", "smartway-esp32-panel",
         sidebar_title="SmartWay Panel", sidebar_icon="mdi:tablet-dashboard",
-        module_url=f"{SCRIPT}?v=29", require_admin=True,
+        module_url=f"{SCRIPT}?v=30", require_admin=True,
     )
     return True
 

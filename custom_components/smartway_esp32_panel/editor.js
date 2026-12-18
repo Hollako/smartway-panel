@@ -208,6 +208,16 @@ class SmartWayPanelEditor extends HTMLElement {
             <button type="button" data-remove-panel title="Remove Panel" aria-label="Remove Panel">×</button>
           </div>
           <p data-remove-status role="status"></p>
+          <label>Panel ID<input data-display-panel-id readonly></label>
+          <section>
+            <h3>Panel backup</h3>
+            <div data-actions>
+              <button type="button" data-export-panel disabled>Download backup</button>
+              <button type="button" data-import-panel disabled>Restore backup</button>
+              <input type="file" data-panel-backup-file accept=".json,application/json" hidden>
+            </div>
+            <p data-panel-backup-status role="status"></p>
+          </section>
           <div data-display-fields>
             <label>Turn screen off after (seconds)
               <input type="number" data-screen-off min="0" max="86400" step="1" required disabled>
@@ -343,6 +353,14 @@ class SmartWayPanelEditor extends HTMLElement {
     };
     this.querySelector("[data-ota-start]").onclick = () => this.startUpdate();
     this.querySelector("[data-remove-panel]").onclick = () => this.removePanel();
+    this.querySelector("[data-export-panel]").onclick = () => this.backupPanel();
+    const backupFile = this.querySelector("[data-panel-backup-file]");
+    this.querySelector("[data-import-panel]").onclick = () => backupFile.click();
+    backupFile.onchange = () => {
+      const [file] = backupFile.files;
+      backupFile.value = "";
+      if (file) this.backupPanel(file);
+    };
     const panelTabs = [...this.querySelectorAll("[data-panel-tabs] [role=tab]")];
     for (const [index, tab] of panelTabs.entries()) {
       tab.onclick = () => this.showPanelTab(tab, panelTabs);
@@ -429,8 +447,54 @@ class SmartWayPanelEditor extends HTMLElement {
   }
 
   panelActionPending() {
-    return this.busy || this.savingDisplay || this.startingFirmware || this.removingPanel ||
+    return this.busy || this.savingDisplay || this.startingFirmware || this.removingPanel || this.backingUpPanel ||
       this.preparingAreaPhoto || this.preparingHomePhoto;
+  }
+
+  async backupPanel(file) {
+    if (!this.panelId || this.panelActionPending()) return;
+    const id = this.panelId;
+    const name = this.panels.find(panel => panel.id === id)?.name ?? id;
+    const status = this.querySelector("[data-panel-backup-status]");
+    this.backingUpPanel = true;
+    status.textContent = "";
+    this.updateButtons();
+    try {
+      if (!file) {
+        const backup = await this.panelWS("panel_backup");
+        const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], {type: "application/json"}));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `smartway-${id}-backup.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status.textContent = "Backup downloaded.";
+        return;
+      }
+      if (file.size > 2500000) throw new Error("The backup file is too large.");
+      let backup;
+      try {
+        backup = JSON.parse(await file.text());
+      } catch {
+        throw new Error("Choose a SmartWay panel backup JSON file.");
+      }
+      if (backup?.format !== "smartway-panel" || backup.version !== 1 ||
+          typeof backup.source_panel !== "string") {
+        throw new Error("This file is not a supported SmartWay panel backup.");
+      }
+      if (!window.confirm(`Restore the backup from ${backup.source_panel} to ${name}? This replaces the selected panel’s saved settings, photos, and any unapplied edits.`)) return;
+      await this.panelWS("panel_backup", {restore: backup});
+      this.pendingAreaPhotos.clear();
+      this.pendingHomePhoto = undefined;
+      this.layoutConfirmation = null;
+      await this.load();
+      status.textContent = `Backup restored to ${name}.`;
+    } catch (error) {
+      status.textContent = error.message ?? "Unable to complete the panel backup operation.";
+    } finally {
+      this.backingUpPanel = false;
+      this.updateButtons();
+    }
   }
 
   async removePanel() {
@@ -458,6 +522,8 @@ class SmartWayPanelEditor extends HTMLElement {
 
   resetPanel(id) {
     this.panelId = id;
+    this.querySelector("[data-display-panel-id]").value = id ?? "";
+    this.querySelector("[data-panel-backup-status]").textContent = "";
     this.firmwareRequest = undefined;
     this.showFirmwareUpdate();
     this.data = undefined;
@@ -571,7 +637,7 @@ class SmartWayPanelEditor extends HTMLElement {
   }
 
   async startUpdate() {
-    if (this.removingPanel) return;
+    if (this.panelActionPending()) return;
     const button = this.querySelector("[data-ota-start]");
     const errorField = this.querySelector("[data-ota-error]");
     this.startingFirmware = true;
@@ -1290,7 +1356,9 @@ class SmartWayPanelEditor extends HTMLElement {
   }
 
   updateButtons() {
-    this.querySelector("[data-remove-panel]").disabled = !this.panelId || Boolean(this.panelActionPending());
+    const panelActionDisabled = !this.panelId || Boolean(this.panelActionPending());
+    for (const selector of ["[data-remove-panel]", "[data-export-panel]", "[data-import-panel]"])
+      this.querySelector(selector).disabled = panelActionDisabled;
     this.querySelector("[data-add-area]").disabled = this.areaPicker.disabled || !this.areaPicker.value;
     const widgets = this.page?.widgets ?? [];
     this.querySelector("[data-add-widget]").disabled = this.busy || !this.page ||
@@ -1305,7 +1373,7 @@ class SmartWayPanelEditor extends HTMLElement {
         this.savingDisplay || this.preparingAreaPhoto || this.savedPages === undefined ||
         (!this.pendingAreaPhotos.size && JSON.stringify(this.pages) === this.savedPages);
     }
-    if (this.removingPanel) apply.disabled = true;
+    if (this.removingPanel || this.backingUpPanel) apply.disabled = true;
   }
 
   updateStates() {
