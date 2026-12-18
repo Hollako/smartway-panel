@@ -1,0 +1,14 @@
+{
+  "title": "SmartWay ESP32 Panel",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up the Entrance panel",
+        "description": "Connect panel ID entrance through the existing Home Assistant MQTT integration."
+      }
+    },
+    "abort": {
+      "already_configured": "The Entrance panel is already configured."
+    }
+  }
+}
