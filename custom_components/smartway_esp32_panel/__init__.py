@@ -39,6 +39,7 @@ MAX_SCENES = 4
 MAX_PAGE_SCENES = 16
 SCENES_PAGE_FIRMWARE = 67
 SCENES_SHORTCUT_FIRMWARE = 68
+CLIMATE_DIAL_FIRMWARE = 70
 SCENE_FIRMWARE = 48
 SCENE_SAVE_FIRMWARE = 62
 SCENE_HIGHLIGHT_FIRMWARE = 63
@@ -346,6 +347,30 @@ def climate_direct_choices(state, widget=None):
         groups.append((title, field, current, values, labels))
     return groups
 
+def climate_dial_level(state):
+    attrs = state.attributes
+    low, high = attrs.get("min_temp"), attrs.get("max_temp")
+    target = attrs.get("temperature")
+    if state.state == "heat_cool":
+        cold, warm = attrs.get("target_temp_low"), attrs.get("target_temp_high")
+        if all(type(value) in (int, float) and isfinite(value) for value in (cold, warm)):
+            target = (cold + warm) / 2
+    if (state.state not in ("off", "unknown", "unavailable")
+        and all(type(value) in (int, float) and isfinite(value) for value in (low, high, target))
+        and low < high):
+        return round(100 * (max(low, min(high, target)) - low) / (high - low))
+    return None
+
+def climate_choice_fields(title, field, current, values, labels, modern):
+    caption = current.replace("_", " ").title()[:28] if isinstance(current, str) else ""
+    active = values.index(current) if current in values else -1
+    if modern and field in ("fan_mode", "swing_mode", "swing_horizontal_mode"):
+        return {
+            "cycle": field, "current": caption, "active": active, "count": len(values),
+            "value": current[:40] if isinstance(current, str) else "",
+        }
+    return {"title": title, "labels": labels, "current": caption, "active": active}
+
 def entities_by_area(hass):
     devices = device_registry.async_get(hass)
     result = {}
@@ -615,14 +640,17 @@ class Panel:
                 )
                 if cached:
                     self.climate_setpoints[entity_id] = cached
+                modern_climate = (self.firmware.installed or 0) >= CLIMATE_DIAL_FIRMWARE
+                if modern_climate and state:
+                    tile["readings"]["mode"] = state.state
+                    if (dial := climate_dial_level(state)) is not None:
+                        tile["readings"]["dial"] = dial
                 tile["inline"] = [
                     [caption, self.command(entity_id, state.state, domain, service, data) if data else ""]
                     for caption, service, data in climate_card_options(state)
                 ]
                 tile["choices"] = [
-                    {"title": title, "labels": labels,
-                     "current": current.replace("_", " ").title()[:28] if isinstance(current, str) else "",
-                     "active": values.index(current) if current in values else -1,
+                    {**climate_choice_fields(title, field, current, values, labels, modern_climate),
                      "token": self.command(entity_id, state.state, "climate", "direct_choice",
                                            {"field": field, "values": values}) if values else ""}
                     for title, field, current, values, labels in climate_direct_choices(state, widget)
