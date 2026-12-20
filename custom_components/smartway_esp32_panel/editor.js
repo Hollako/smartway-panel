@@ -377,6 +377,15 @@ class SmartWayPanelEditor extends HTMLElement {
             <label data-check><input type="checkbox" data-enable-scenes-page>Enable Scenes page</label>
           </section>
           <section data-display-card>
+            <h3>Network</h3>
+            <dl>
+              <dt>Ethernet IP</dt><dd data-panel-ethernet>—</dd>
+              <dt>Wi-Fi IP</dt><dd data-panel-wifi>—</dd>
+              <dt>Active MQTT connection</dt><dd data-panel-network>—</dd>
+              <dt>Home Assistant layout</dt><dd data-panel-layout-status>—</dd>
+            </dl>
+          </section>
+          <section data-display-card>
             <div data-display-heading>
               <h3>Panel and backup</h3>
               <button type="button" data-remove-panel title="Remove Panel" aria-label="Remove Panel">×</button>
@@ -541,6 +550,7 @@ class SmartWayPanelEditor extends HTMLElement {
         if (this.panelId || panels.length) this.resetPanel(panels[0]?.id);
       }
       const selected = panels.find(panel => panel.id === this.panelId);
+      this.renderPanelNetwork(selected);
       if (this.data && selected?.installed >= 45 && !this.data.home_supported && !this.savingDisplay) {
         this.data.home_supported = true;
         for (const selector of ["[data-home-columns]", "[data-home-title]"]) {
@@ -655,6 +665,7 @@ class SmartWayPanelEditor extends HTMLElement {
   resetPanel(id) {
     this.panelId = id;
     this.querySelector("[data-display-panel-id]").textContent = id ?? "—";
+    this.renderPanelNetwork(this.panels?.find(panel => panel.id === id));
     this.querySelector("[data-panel-backup-status]").textContent = "";
     this.firmwareRequest = undefined;
     this.showFirmwareUpdate();
@@ -679,6 +690,17 @@ class SmartWayPanelEditor extends HTMLElement {
       this.load();
       this.refreshFirmware();
     }
+  }
+
+  renderPanelNetwork(panel) {
+    const network = panel?.network ?? {};
+    this.querySelector("[data-panel-ethernet]").textContent = network.ethernet_ip ?? "—";
+    this.querySelector("[data-panel-wifi]").textContent = network.wifi_ip ?? "—";
+    const active = {ethernet: "Ethernet", wifi: "Wi-Fi"}[network.active];
+    this.querySelector("[data-panel-network]").textContent = !panel?.online ? "Offline" :
+      network.mqtt_ip ? [active, network.mqtt_ip].filter(Boolean).join(" · ") : "Interface not reported";
+    this.querySelector("[data-panel-layout-status]").textContent = panel?.ha_receiving === true ? "Receiving" :
+      panel?.ha_receiving === false ? "Waiting for layout" : "—";
   }
 
   panelWS(command, data = {}) {

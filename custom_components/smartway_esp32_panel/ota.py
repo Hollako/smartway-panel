@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from base64 import b64decode
 from hashlib import file_digest
 import json
+from ipaddress import IPv4Address
 from pathlib import Path
 import re
 import secrets
@@ -49,6 +50,8 @@ class FirmwareStatus:
         self.deadline = 0
         self.error = None
         self.reset_reason = None
+        self.network = {}
+        self.ha_receiving = None
 
     @property
     def online(self):
@@ -90,6 +93,21 @@ class FirmwareStatus:
         if not isinstance(data, dict) or type(data.get("on")) is not bool:
             return
         self.last_seen = monotonic()
+        self.ha_receiving = data["ha_receiving"] if type(data.get("ha_receiving")) is bool else None
+        network = {}
+        for field in ("ethernet_ip", "wifi_ip", "mqtt_ip"):
+            value = data.get(field)
+            if isinstance(value, str) and 0 < len(value) <= 15:
+                try:
+                    network[field] = str(IPv4Address(value))
+                except ValueError:
+                    pass
+        if network.get("mqtt_ip"):
+            for interface in ("ethernet", "wifi"):
+                if network["mqtt_ip"] == network.get(f"{interface}_ip"):
+                    network["active"] = interface
+                    break
+        self.network = network
         photo_id = data.get("photo")
         self.photo_id = photo_id if isinstance(photo_id, str) and len(photo_id) <= 24 else None
         home_photo = data.get("home_photo")

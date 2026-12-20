@@ -501,6 +501,10 @@ class Panel:
         if message.retain:
             return
         async with self.lock:
+            if message.payload == "refresh":
+                self.commands.clear()
+                await self.publish()
+                return
             if message.payload != "start":
                 try:
                     boot = json.loads(message.payload)
@@ -518,7 +522,7 @@ class Panel:
 
     def command(self, entity_id, state, domain, service, data):
         token = secrets.token_hex(12)
-        self.commands[token] = (entity_id, state, domain, service, data, monotonic() + 3)
+        self.commands[token] = (entity_id, state, domain, service, data, monotonic() + 6)
         return token
 
     async def publish(self):
@@ -1364,7 +1368,9 @@ async def list_panels(hass, connection, msg):
         return
     connection.send_result(msg["id"], [
         {"id": panel.id, "name": panel.name, "online": panel.firmware.online,
-         "installed": panel.firmware.installed}
+         "installed": panel.firmware.installed,
+         "network": panel.firmware.network if panel.firmware.online else {},
+         "ha_receiving": panel.firmware.ha_receiving if panel.firmware.online else None}
         for panel in sorted(panels.values(), key=lambda item: (item.id != LEGACY_ID, item.id))
     ])
 
@@ -1494,7 +1500,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, "smartway-esp32-panel", "smartway-esp32-panel",
         sidebar_title="SmartWay Panel", sidebar_icon="mdi:tablet-dashboard",
-        module_url=f"{SCRIPT}?v=34", require_admin=True,
+        module_url=f"{SCRIPT}?v=35", require_admin=True,
     )
     return True
 
