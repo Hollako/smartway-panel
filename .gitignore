@@ -1,2 +1,13 @@
 __pycache__/
 *.pyc
+/vendor/
+/build/
+/release-keys/
+/private/
+**/sdkconfig
+**/sdkconfig.old
+**/secrets.h
+**/secrets.yaml
+.env*
+*.log
+*.bin

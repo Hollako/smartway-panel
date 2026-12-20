@@ -1,0 +1,16 @@
+98aea520d66905b8ba7a8e648a4cc0ca941d5e119d441f1e879a4a9045bf18f6 *dist/ccache-4.12.1-windows-x86_64.zip
+0fb20439a3d1d31088e646a6f2a8c9277ac6aed858188e2afa470bdb42e13afb *dist/clang-esp-19.1.2_20250312-x86_64-w64-mingw32.tar.xz
+48bf4b3dc2d668c578e0884cac7878e146b036ca6b5ce4f8b5572f861b004c25 *dist/cmake-3.30.2-windows-x86_64.zip
+652eb94cb1c074c6dbead9e47adb628922aeb198a4d440a346ab32e7a0e9bf64 *dist/dfu-util-0.11-win64.zip
+921f000164a421c7628fbfee55b173384aafaa51883adc65cd27bf9b0af9e9a9 *dist/esp-rom-elfs-20241011.tar.gz
+3a7627008ac92d1580542b95c696449e56aaa1d0881dc3ef5fd5c60afc77a49d *dist/esp32ulp-elf-2.38_20240113-win64.zip
+7c81ef534c562354a5402ab6b90a6eb1cc8473a9f4a7b7a7f93ebbd23b4a2755 *dist/idf-exe-v1.0.3.zip
+29e5c945f601b85dd88c29bfabfd8c592d8064e3aba01d946e0ff475e5810c17 *dist/libs-clang-esp-19.1.2_20250312-x86_64-w64-mingw32.tar.xz
+f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a *dist/ninja-win.zip
+d406be70d26098ced57eefcf636c4b4c184cd8c151204a459bb6ccbe4aa47eca *dist/openocd-esp32-win64-0.12.0-esp32-20251215.zip
+373abecd1cdfd480b09b8659e319e636064f99fec46f635a05c5413e5f009c05 *dist/riscv32-esp-elf-14.2.0_20251107-x86_64-w64-mingw32.zip
+b0de5062da2f05d1773d1537421134e2a7517bd74a06c3b5763b07f94e38bece *dist/xtensa-esp-elf-14.2.0_20251107-x86_64-w64-mingw32.zip
+99a2243b9a75bbac95a672cc3ab4b36013429ab5b4583e7a28339e3015a3fdfa *dist/xtensa-esp-elf-gdb-16.3_20250913-x86_64-w64-mingw32.zip
+e40f8b5d2e4a57c836f48a6040b42d261d4ec7fd9b2703c43b53d54ed0314eb9 *tools/components/espressif/ch390/0.4.1/espressif__ch390-v0.4.1.zip
+b80ba7ac010bf76c392021586a3e0e0e7ed9c52fcdb970145d2c42dbb198b136 *tools/components/espressif/cmake_utilities/0.5.3/espressif__cmake_utilities-v0.5.3.zip
+9b9e07eef64038956f4768d8eda8c00a25594295b1cd57adfb486c10c90e674a *tools/components/espressif/esp_lcd_touch/1.2.1/espressif__esp_lcd_touch-v1.2.1.zip

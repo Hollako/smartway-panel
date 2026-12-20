@@ -1,0 +1,154 @@
+"""Adapt Portworld Gen 1 d0348b5 settings page for its actual Wi-Fi API."""
+from pathlib import Path
+
+
+def apply(dst):
+    page = dst / "main/hub_ui/pages/hub_pages_life.c"
+    code = page.read_text(encoding="utf8")
+    if "wifi_management_stop_user();" not in code:
+        raise RuntimeError("Unexpected settings page")
+    code = code.replace('#include "app_features.h"',
+                        '#include "app_features.h"\n#define APP_FEATURE_HA_MQTT 0')
+    code = code.replace('wifi_management_stop_user();',
+                        'if (wifi_management_stop_user() != ESP_OK) {\n'
+                        '            hub_model_toast("Wi-Fi stop failed");\n'
+                        '            return;\n        }')
+    page.write_text(code, encoding="utf8")
+    wifi = dst / "components/cloud_wifi"
+    with (wifi / "include/wifi_management.h").open("a", encoding="utf8") as f:
+        f.write("\nesp_err_t wifi_management_stop_user(void);\n")
+    with (wifi / "src/wifi_management.c").open("a", encoding="utf8") as f:
+        f.write("""
+esp_err_t wifi_management_stop_user(void)
+{
+    wifi_management_disconnect_user();
+    if (!s_wifi_started) return ESP_OK;
+    esp_err_t err = esp_wifi_stop();
+    if (err == ESP_OK) s_wifi_started = false;
+    return err;
+}
+""")
+
+def apply_panel_runtime(dst):
+    """Use the SmartWay idle policy and forward the vendor sensor samples."""
+    patches = (
+        ("main/hub_ui/core/hub_ui.c", "    hub_standby_init();",
+         "    /* SmartWay owns the display inactivity policy. */"),
+        ("main/gui/ui_bg_task.c",
+         "    const int ti = (int)(c >= 0.0f ? (c + 0.5f) : (c - 0.5f));",
+         "    extern void smartway_environment_sample(float temp_c, float humidity);\n"
+         "    smartway_environment_sample(c, rh);\n"
+         "    const int ti = (int)(c >= 0.0f ? (c + 0.5f) : (c - 0.5f));"),
+    )
+    for relative, original, replacement in patches:
+        path = dst / relative
+        source = path.read_text(encoding="utf8")
+        if replacement in source:
+            continue
+        if source.count(original) != 1:
+            raise RuntimeError(f"Unexpected Portworld source in {relative}")
+        path.write_text(source.replace(original, replacement), encoding="utf8")
+    apply_panel_ethernet(dst)
+
+
+def apply_panel_ethernet(dst):
+    """Adapt the Gen 1 CH390 transport for the SmartWay runtime."""
+    path = dst / "components/board_bsp/src/board_ethernet_ch390.c"
+    source = path.read_text(encoding="utf8")
+    original = '''    if (!s_spi_mgmt_allow && !board_eth_heap_ok_for_spi_xfer()) {
+        if (s_eth_started) {
+            board_eth_soft_pause("int heap low");
+        }
+        return ESP_ERR_NO_MEM;
+    }'''
+    replacement = '''    if (!s_spi_mgmt_allow && !board_eth_heap_ok_for_spi_xfer()) {
+        static bool logged_low_dma;
+        if (!logged_low_dma) {
+            logged_low_dma = true;
+            ESP_LOGW(TAG, "CH390 low DMA heap; leaving Ethernet enabled");
+        }
+    }'''
+    clock = "    .clock_speed_hz = CONFIG_BOARD_ETH_CH390_SPI_CLOCK_MHZ * 1000 * 1000,"
+    safe_clock = (
+        "    .clock_speed_hz = (CONFIG_BOARD_ETH_CH390_SPI_CLOCK_MHZ > 8 ? 8 :\n"
+        "                       CONFIG_BOARD_ETH_CH390_SPI_CLOCK_MHZ) * 1000 * 1000,"
+    )
+    interrupt = '''    ch390_cfg.int_gpio_num = CONFIG_BOARD_ETH_CH390_INT_PIN;
+#if CONFIG_BOARD_ETH_CH390_INT_PIN < 0
+    ch390_cfg.poll_period_ms = CONFIG_BOARD_ETH_CH390_POLL_PERIOD_MS;
+#else
+    ESP_RETURN_ON_ERROR(board_eth_ensure_gpio_isr_service(), TAG, "GPIO ISR service");
+#endif'''
+    polling = '''    // Keep servicing the RX queue even if the board misses a CH390 interrupt.
+    ch390_cfg.int_gpio_num = -1;
+    ch390_cfg.poll_period_ms = CONFIG_BOARD_ETH_CH390_POLL_PERIOD_MS;'''
+    # The vendor helper is only used when the driver consumes GPIO interrupts.
+    unused_helper = "static esp_err_t board_eth_ensure_gpio_isr_service(void)"
+    retained_helper = "static __attribute__((unused)) esp_err_t board_eth_ensure_gpio_isr_service(void)"
+    # Portworld's Gen 2 driver reserves DMA buffers once at startup. Keep the
+    # Gen 1 SPI command/address framing and expander chip select.
+    dma_patches = (
+        ("    SemaphoreHandle_t lock;\n} board_ch390_spi_ctx_t;",
+         "    SemaphoreHandle_t lock;\n    uint8_t *tx_dma;\n    uint8_t *rx_dma;\n} board_ch390_spi_ctx_t;"),
+        ('''    ctx->lock = xSemaphoreCreateMutex();
+    if (ctx->lock == NULL) {
+        spi_bus_remove_device(ctx->hdl);
+        free(ctx);
+        return NULL;
+    }''',
+         '''    ctx->lock = xSemaphoreCreateMutex();
+    ctx->tx_dma = heap_caps_malloc(BOARD_ETH_SPI_MAX_XFER, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    ctx->rx_dma = heap_caps_malloc(BOARD_ETH_SPI_MAX_XFER, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!ctx->lock || !ctx->tx_dma || !ctx->rx_dma) {
+        spi_bus_remove_device(ctx->hdl);
+        if (ctx->lock) {
+            vSemaphoreDelete(ctx->lock);
+        }
+        heap_caps_free(ctx->tx_dma);
+        heap_caps_free(ctx->rx_dma);
+        free(ctx);
+        return NULL;
+    }'''),
+        ("    free(ctx);\n    return ESP_OK;",
+         "    heap_caps_free(ctx->tx_dma);\n    heap_caps_free(ctx->rx_dma);\n    free(ctx);\n    return ESP_OK;"),
+        ("    esp_err_t ret = board_io_expander_ch390_cs_set(true);",
+         "    if (tx) {\n        memcpy(ctx->tx_dma, tx, len);\n    }\n\n"
+         "    esp_err_t ret = board_io_expander_ch390_cs_set(true);"),
+        ("        .tx_buffer = tx,\n        .rx_buffer = rx,",
+         "        .tx_buffer = tx ? ctx->tx_dma : NULL,\n        .rx_buffer = rx ? ctx->rx_dma : NULL,"),
+        ("    xSemaphoreGive(ctx->lock);\n    return ret;",
+         "    if (ret == ESP_OK && rx) {\n        memcpy(rx, ctx->rx_dma, len);\n    }\n"
+         "    xSemaphoreGive(ctx->lock);\n    return ret;"),
+    )
+    updated = source
+    for before, after in ((original, replacement), (clock, safe_clock), (interrupt, polling),
+                          (unused_helper, retained_helper), *dma_patches):
+        if after in updated:
+            continue
+        if updated.count(before) != 1:
+            raise RuntimeError("Unexpected Portworld CH390 SPI transfer code")
+        updated = updated.replace(before, after)
+    if updated != source:
+        path.write_text(updated, encoding="utf8")
+
+
+def apply_panel_network_start(dst):
+    """Avoid reserving Wi-Fi DMA buffers on Ethernet-only installations."""
+    path = dst / "main/main.c"
+    source = path.read_text(encoding="utf8")
+    original = "    ESP_ERROR_CHECK(wifi_management_start());\n    panel_start_mqtt();"
+    replacement = (
+        "    if (configured && *cfg_data.ssid) {\n"
+        "        ESP_ERROR_CHECK(wifi_management_start());\n"
+        "    }\n"
+        "    panel_start_mqtt();"
+    )
+    if replacement not in source:
+        if source.count(original) != 1:
+            raise RuntimeError("Unexpected SmartWay network startup code")
+        path.write_text(source.replace(original, replacement), encoding="utf8")
+
+
+if __name__ == "__main__":
+    import sys
+    apply(Path(sys.argv[1]))

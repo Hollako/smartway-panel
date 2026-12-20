@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartWay · Entrance preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e8edf4;color:#17243b;font:16px 'Segoe UI',sans-serif;display:grid;min-height:100vh;place-content:center;gap:22px}main{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}img,section{width:min(480px,100vw);height:min(480px,100vw);display:block}section{background:#060d20;position:relative;color:#f5f8ff;container-type:inline-size}b,h1,small,button{position:absolute;margin:0}b{font-size:3cqw;letter-spacing:.63cqw;top:4%;left:5.83%;color:#64e6ca}h1{top:8.6%;left:5.4%;font-size:6.67cqw;font-weight:600}small{top:11%;right:5.83%;font-size:3.4cqw;color:#64e6ca}button{font:500 3.4cqw 'Segoe UI',sans-serif;border:0;cursor:pointer;color:inherit;background:#12213a;border-radius:3.33cqw;width:41.667%;height:10.83%;top:83.75%;display:flex;gap:2.4cqw;align-items:center;justify-content:center}#settings{left:5.83%}#update{right:5.83%}#lamp{--tone:#a9f754;top:23.333%;left:22.708%;width:54.584%;height:54.584%;border-radius:100%;border:.625cqw solid var(--tone);background:#163b3b;box-shadow:0 0 7cqw #a9f75442;font-size:6.67cqw;font-weight:600;padding-top:4cqw}#lamp.off{--tone:#6ec9ff;background:#10243c;box-shadow:0 0 7cqw #6ec9ff21}#lamp:disabled{--tone:#91a4bc;box-shadow:none;background:#10243c;cursor:default}#lamp svg{position:absolute;top:20.5%;width:10cqw;height:10cqw;color:var(--tone)}strong{position:absolute;top:67%;font-size:3.8cqw;font-weight:600;color:var(--tone)}svg{width:4cqw;height:4cqw;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round;fill:none}button:active{filter:brightness(1.35)}aside{display:flex;align-items:center;gap:20px;flex-wrap:wrap;justify-content:center}aside button{position:static;font-size:16px;padding:12px 18px;color:white;width:auto;height:auto}#note{text-align:center;max-width:95vw;margin:auto}body.shot{display:block;min-height:0}body.shot aside,body.shot p{display:none}
+</style>
+<main><img src="firmware/smartway.png" alt="SmartWay Systems startup"><section>
+<b>SMARTWAY</b><h1>Entrance</h1><small id="statusText">Online</small>
+<button id="lamp"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0" stroke-width="2.8"/></svg>Spots<strong id="state">ON</strong></button>
+<button id="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" stroke-width="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" stroke-width="3"/></svg>Settings</button>
+<button id="update"><svg viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 16v5h18v-5"/></svg>Update</button>
+</section></main>
+<aside>Local preview · Tap Spots to toggle <button id="offline">Simulate offline</button></aside><p id="note">Startup logo → configured dashboard. No connection to your lights.</p>
+<script>
+if(location.hash==='#shot')document.body.className='shot';
+let on=true;
+function draw(){state.textContent=lamp.disabled?'Unavailable':on?'ON':'OFF';lamp.classList.toggle('off',!on);statusText.textContent=lamp.disabled?'Wi-Fi offline':'Online';statusText.style.color=lamp.disabled?'#ffc17d':'#64e6ca';offline.textContent=lamp.disabled?'Reconnect':'Simulate offline'}
+lamp.onclick=()=>{on=!on;draw()};offline.onclick=()=>{lamp.disabled=!lamp.disabled;draw()};
+settings.onclick=()=>note.textContent='On the panel, Settings opens Wi-Fi, panel ID, Home Assistant and MQTT setup.';
+update.onclick=()=>note.textContent='On the panel, Update opens a temporary firmware upload session.';
+</script></html>

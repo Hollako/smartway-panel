@@ -20,7 +20,9 @@ If you already use the manually installed integration, use your existing integra
 
 ## Firmware and lighting scenes
 
-A Gen 1 panel with vendor firmware needs to be flashed over USB using the SmartWay Gen 1 provisioning image. For subsequent OTA updates, place the signed release manifest and matching binary in Home Assistant's `config/smartway_esp32_panel_releases` directory, then use the panel's **Firmware** tab.
+A Gen 1 panel with vendor firmware needs to be flashed over USB using the [Gen 1 installer and checksum](FIRMWARE.md#first-time-usb-install-on-a-gen-1-panel). This repository also contains the [firmware source](firmware/) and [firmware build instructions](FIRMWARE.md).
+
+GitHub Releases are for Marketplace integration updates. USB installers are served from the [firmware-downloads branch](https://github.com/Hollako/smartway-panel/tree/firmware-downloads). For OTA updates, place the signed release manifest and matching binary in Home Assistant's `config/smartway_esp32_panel_releases` directory, then use the panel's **Firmware** tab.
 
 The optional [Area Lighting Scenes integration](https://github.com/Hollako/area-lighting-scenes) adds shared lighting presets to area pages. You can also configure native Home Assistant scenes from the **Display** tab.
 
