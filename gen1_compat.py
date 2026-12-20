@@ -130,6 +130,94 @@ def apply_panel_ethernet(dst):
         updated = updated.replace(before, after)
     if updated != source:
         path.write_text(updated, encoding="utf8")
+    synchronize_ch390(dst)
+
+
+def synchronize_ch390(dst):
+    """Serialize the single Gen 1 MAC's frame operations with RS485 bursts."""
+    bsp = dst / "components/board_bsp"
+    path = bsp / "src/board_ethernet_ch390.c"
+    header = bsp / "include/board_ethernet_ch390.h"
+    coexist = dst / "main/app/app_coexist.c"
+    gate = '''// Shared by the MAC and RS485 even if UART starts before Ethernet.
+static StaticSemaphore_t frame_storage;
+static SemaphoreHandle_t frame_gate;
+static portMUX_TYPE frame_init = portMUX_INITIALIZER_UNLOCKED;
+
+void board_ch390_begin(void)
+{
+    portENTER_CRITICAL(&frame_init);
+    if (!frame_gate) {
+        frame_gate = xSemaphoreCreateRecursiveMutexStatic(&frame_storage);
+    }
+    portEXIT_CRITICAL(&frame_init);
+    xSemaphoreTakeRecursive(frame_gate, portMAX_DELAY);
+}
+
+void board_ch390_end(void)
+{
+    xSemaphoreGiveRecursive(frame_gate);
+}
+
+// RX and TX call the SPI callbacks recursively. Release before stack delivery.
+static esp_err_t (*raw_tx)(esp_eth_mac_t *, uint8_t *, uint32_t);
+static esp_err_t (*raw_rx)(esp_eth_mac_t *, uint8_t *, uint32_t *);
+
+static esp_err_t frame_tx(esp_eth_mac_t *mac, uint8_t *data, uint32_t len)
+{
+    board_ch390_begin();
+    esp_err_t result = raw_tx(mac, data, len);
+    board_ch390_end();
+    return result;
+}
+
+static esp_err_t frame_rx(esp_eth_mac_t *mac, uint8_t *data, uint32_t *len)
+{
+    board_ch390_begin();
+    esp_err_t result = raw_rx(mac, data, len);
+    board_ch390_end();
+    return result;
+}
+
+'''
+    changes = {
+        header: [("void board_ethernet_ch390_set_traffic_paused(bool paused);",
+                  "void board_ch390_begin(void);\nvoid board_ch390_end(void);\n"
+                  "void board_ethernet_ch390_set_traffic_paused(bool paused);")],
+        path: [
+            ('static const char *TAG = "board_eth";', gate + 'static const char *TAG = "board_eth";'),
+            ("    eth_phy_config_t phy_cfg = ETH_PHY_DEFAULT_CONFIG();",
+             """    raw_tx = mac->transmit;
+    raw_rx = mac->receive;
+    mac->transmit = frame_tx;
+    mac->receive = frame_rx;
+    eth_phy_config_t phy_cfg = ETH_PHY_DEFAULT_CONFIG();"""),
+            ("    if (paused == s_eth_traffic_paused) {\n        return;",
+             "    board_ch390_begin();\n    if (paused == s_eth_traffic_paused) {\n        board_ch390_end();\n        return;"),
+            ("    board_eth_set_ch390_log_muted(paused);",
+             "    board_eth_set_ch390_log_muted(paused);\n    board_ch390_end();"),
+        ],
+        coexist: [],
+    }
+    for args in ("value, NULL", "NULL, value"):
+        call = f"board_ch390_spi_xfer(spi_ctx, cmd, addr, {args}, len);"
+        changes[path].append(("    return " + call,
+            "    board_ch390_begin();\n    esp_err_t result = " + call +
+            "\n    board_ch390_end();\n    return result;"))
+    for phase, flag, op in (("before", "true", "begin"), ("after", "false", "end")):
+        start = f"void app_coexist_{phase}_rs485_burst(void)\n{{\n"
+        changes[coexist].append((start + f"    board_ethernet_ch390_set_traffic_paused({flag});",
+            start + f"#if CONFIG_BOARD_ETH_CH390_ENABLE\n    board_ch390_{op}();\n#endif"))
+    for file, edits in changes.items():
+        original = code = file.read_text(encoding="utf8")
+        for old, new in edits:
+            if new in code:
+                continue
+            if code.count(old) != 1:
+                raise RuntimeError(f"Unexpected CH390 synchronization code in {file}: {old}")
+            code = code.replace(old, new)
+        if original != code:
+            file.write_text(code, encoding="utf8")
 
 
 def apply_panel_network_start(dst):
