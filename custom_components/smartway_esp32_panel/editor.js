@@ -415,8 +415,10 @@ class SmartWayPanelEditor extends HTMLElement {
             <dt>Available release</dt><dd data-ota-available>Checking…</dd>
           </dl>
           <div data-actions>
+            <button type="button" data-ota-check>Check for updates</button>
             <button type="button" data-ota-start disabled>Update Panel</button>
           </div>
+          <p data-ota-source role="status"></p>
           <progress data-ota-progress max="100" aria-label="Firmware update progress" hidden></progress>
           <p data-ota-status role="status"></p>
           <p data-ota-error role="alert"></p>
@@ -482,6 +484,7 @@ class SmartWayPanelEditor extends HTMLElement {
         this.load({pages: this.pages});
       }
     };
+    this.querySelector("[data-ota-check]").onclick = () => this.refreshFirmware(true);
     this.querySelector("[data-ota-start]").onclick = () => this.startUpdate();
     this.querySelector("[data-remove-panel]").onclick = () => this.removePanel();
     this.querySelector("[data-export-panel]").onclick = () => this.backupPanel();
@@ -736,20 +739,27 @@ class SmartWayPanelEditor extends HTMLElement {
     tab.setAttribute("aria-label", message ? `Firmware · ${message}` : "Firmware");
   }
 
-  async refreshFirmware() {
-    if (!this.panelId || this.firmwareRequest) return;
+  async refreshFirmware(check = false) {
+    if (!this.panelId || (this.firmwareRequest && !check)) return;
     const request = this.firmwareRequest = Symbol();
     const field = name => this.querySelector(`[data-ota-${name}]`);
     const version = sequence => sequence >= 52 ? `v1.0.${sequence - 1}` : `Release ${sequence}`;
     try {
-      const info = await this.panelWS("update_status");
+      if (check) field("check").disabled = true;
+      const info = await this.panelWS("update_status", check ? {check: true} : {});
       if (this.firmwareRequest !== request) return;
+      const steps = {checking: "Checking GitHub…", downloading: "Downloading firmware…",
+        verifying: "Verifying firmware…"};
+      const checked = info.checked ? "Last successful GitHub check " + new Date(info.checked).toLocaleString() : "";
+      const source = steps[info.check_phase] || [info.check_error, checked].filter(Boolean).join(" ");
+      if (field("source").textContent !== source) field("source").textContent = source;
+      field("check").disabled = check || !!info.check_phase;
       this.showFirmwareUpdate(info.installed !== null && info.available > info.installed
         ? version(info.available) : undefined);
       field("connection").textContent = info.online ? "Online" : "Offline";
       field("installed").textContent = info.installed === null ? "Awaiting version report"
         : `${version(info.installed)}${info.online ? "" : " (last reported)"}`;
-      field("available").textContent = info.available === null ? "No release staged" : version(info.available);
+      field("available").textContent = info.available === null ? (info.check_phase ? "Checking…" : "No verified firmware available") : version(info.available);
       const statuses = {
         idle: info.online ? "" : "Bring the panel online to start an update.",
         requested: info.installed === null
@@ -779,10 +789,11 @@ class SmartWayPanelEditor extends HTMLElement {
       if (["rebooting", "verifying"].includes(info.phase)) progress.value = 100;
       else if (info.percent === null) progress.removeAttribute("value");
       else progress.value = info.percent;
-      field("start").disabled = this.startingFirmware || this.removingPanel || !info.can_update;
+      field("start").disabled = check || this.startingFirmware || this.removingPanel || !info.can_update;
     } catch (error) {
       if (this.firmwareRequest !== request) return;
       field("start").disabled = true;
+      field("check").disabled = false;
       field("connection").textContent = "Unknown";
       field("status").textContent = error.message ?? "Could not check firmware status.";
     } finally {

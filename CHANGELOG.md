@@ -1,5 +1,10 @@
 # Development history
 
+## Home Assistant integration 0.33.0
+
+- Home Assistant checks GitHub for signed Gen 1 firmware at startup, every six hours and on demand from the Firmware tab.
+- The integration verifies the signature, application identity, sequence, size and SHA-256 before replacing the cached release. Installation still requires **Update Panel**.
+
 ## Gen 1 firmware v1.0.83 and Home Assistant integration 0.32.0
 
 - Gen 1 now waits for complete CH390 Ethernet frames before starting RS485 bursts. This prevents a pause between the transmit buffer write and the send request.

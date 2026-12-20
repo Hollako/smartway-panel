@@ -22,7 +22,9 @@ If you already use the manually installed integration, use your existing integra
 
 A Gen 1 panel with vendor firmware needs to be flashed over USB using the [Gen 1 installer and checksum](FIRMWARE.md#first-time-usb-install-on-a-gen-1-panel). This repository also contains the [firmware source](firmware/) and [firmware build instructions](FIRMWARE.md).
 
-GitHub Releases are for Marketplace integration updates. USB installers are served from the [firmware-downloads branch](https://github.com/Hollako/smartway-panel/tree/firmware-downloads). For OTA updates, download both files from the [v1.0.83 OTA folder](https://github.com/Hollako/smartway-panel/tree/firmware-downloads/v1.0.83/ota) and place the signed release manifest and matching binary in Home Assistant's `config/smartway_esp32_panel_releases` directory, then use the panel's **Firmware** tab.
+Starting with integration 0.33.0, Home Assistant checks GitHub at startup and every six hours. It downloads and verifies Gen 1 firmware once for all panels. Only Home Assistant needs access to `raw.githubusercontent.com`. If a check fails, the previous verified download remains available.
+
+Open **SmartWay Panel**, select a panel and open **Firmware**. Use **Check for updates** to check immediately. Select **Update Panel** to install the verified release on that panel. Keep it powered until the tab confirms the installed version. The panel needs to reach the local Home Assistant HTTP listener. Marketplace integration updates remain separate.
 
 The optional [Area Lighting Scenes integration](https://github.com/Hollako/area-lighting-scenes) adds shared lighting presets to area pages. You can also configure native Home Assistant scenes from the **Display** tab.
 

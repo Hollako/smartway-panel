@@ -27,6 +27,8 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from .firmware_cache import CACHE_KEY, FirmwareCache
 from .ota import FirmwareDownload, FirmwareStatus, start_update, update_status
 from .panels import DOMAIN, LEGACY_ID, PANEL_ADDED, PANEL_FIELD, PANEL_ID, PANEL_VALUE, selected_panel
 
@@ -1432,6 +1434,9 @@ async def async_setup(hass, config):
     websocket_api.async_register_command(hass, start_update)
     websocket_api.async_register_command(hass, update_status)
     hass.http.register_view(FirmwareDownload(hass))
+    cache = hass.data[CACHE_KEY] = FirmwareCache(hass, async_get_clientsession(hass))
+    async_track_time_interval(hass, cache.check, timedelta(hours=6))
+    hass.async_create_background_task(cache.check(), "SmartWay startup firmware check")
     return True
 
 async def async_setup_entry(hass, entry):
@@ -1500,7 +1505,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, "smartway-esp32-panel", "smartway-esp32-panel",
         sidebar_title="SmartWay Panel", sidebar_icon="mdi:tablet-dashboard",
-        module_url=f"{SCRIPT}?v=35", require_admin=True,
+        module_url=f"{SCRIPT}?v=36", require_admin=True,
     )
     return True
 

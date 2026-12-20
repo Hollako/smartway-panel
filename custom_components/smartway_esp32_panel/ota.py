@@ -1,7 +1,5 @@
 """Deliver locally staged, signed SmartWay firmware to the panel."""
 from dataclasses import dataclass
-from base64 import b64decode
-from hashlib import file_digest
 import json
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -10,9 +8,6 @@ import secrets
 from time import monotonic
 
 from aiohttp import web
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
 import voluptuous as vol
 
 from homeassistant.components import mqtt, websocket_api
@@ -20,20 +15,11 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .firmware_cache import CACHE_KEY, INVALID, RELEASE_DIR, read_release
 from .panels import PANEL_FIELD, PANEL_VALUE, selected_panel
 
 DATA_KEY = "smartway_esp32_panel_download"
-RELEASE_DIR = "smartway_esp32_panel_releases"
 ACTIVE_PHASES = {"requested", "downloading", "rebooting", "verifying"}
-
-
-def release_sequence(folder):
-    try:
-        with (folder / "release.json").open("rb") as stream:
-            sequence = json.loads(stream.read(1024))["sequence"]
-        return sequence if type(sequence) is int and 1 <= sequence <= 2**31 - 1 else None
-    except (OSError, ValueError, TypeError, KeyError):
-        return None
 
 
 class FirmwareStatus:
@@ -161,6 +147,7 @@ class FirmwareStatus:
 
 @websocket_api.websocket_command({
     vol.Required("type"): "smartway_esp32_panel/update_status",
+    vol.Optional("check"): bool,
     PANEL_FIELD: PANEL_VALUE,
 })
 @websocket_api.require_admin
@@ -169,17 +156,19 @@ async def update_status(hass, connection, message):
     panel = selected_panel(hass, connection, message)
     if panel is None:
         return
-    release = await hass.async_add_executor_job(
-        release_sequence, Path(hass.config.path(RELEASE_DIR))
-    )
+    cache = hass.data[CACHE_KEY]
+    if message.get("check"):
+        hass.async_create_background_task(cache.check(), "SmartWay manual firmware check")
+    release = cache.available
     status = panel.firmware
     busy = status.busy
     connection.send_result(message["id"], {
+        "check_phase": cache.phase, "check_error": cache.error, "checked": cache.checked,
         "available": release, "installed": status.installed, "online": status.online,
         "phase": status.phase, "percent": status.percent, "target": status.target,
         "error": status.error, "reset_reason": status.reset_reason,
         "layout_revision": status.layout_revision if status.online else None,
-        "can_update": status.online and not busy and release is not None and
+        "can_update": not cache.phase and status.online and not busy and release is not None and
                       (status.installed is None or release > status.installed),
     })
 
@@ -188,33 +177,6 @@ class Download:
     path: Path
     digest: str
     expires: float
-
-def read_release(folder):
-    manifest = folder / "release.json"
-    with manifest.open("rb") as stream:
-        encoded = stream.read(1024)
-    release = json.loads(encoded)
-    sequence, size = release["sequence"], release["size"]
-    digest, signature = release["sha256"], release["signature"]
-    if (
-        type(sequence) is not int or not 1 <= sequence <= 2**31 - 1
-        or type(size) is not int or not 512 <= size <= 0x500000
-        or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-        or not isinstance(signature, str) or not re.fullmatch(r"[A-Za-z0-9+/]{1,110}={0,2}", signature)
-    ):
-        raise ValueError("Invalid release manifest")
-    payload = f"smartway_sm43p_g1\n{sequence}\n{size}\n{digest}\n".encode("ascii")
-    key = serialization.load_pem_public_key(Path(__file__).with_name("ota_public_key.pem").read_bytes())
-    key.verify(b64decode(signature, validate=True), payload, ec.ECDSA(hashes.SHA256()))
-    binary = folder / f"{digest}.bin"
-    with binary.open("rb") as stream:
-        stream.seek(0, 2)
-        if stream.tell() != size:
-            raise ValueError("The staged image size does not match its signed manifest")
-        stream.seek(0)
-        if file_digest(stream, "sha256").hexdigest() != digest:
-            raise ValueError("The staged image hash does not match its signed manifest")
-    return dict(sequence=sequence, size=size, sha256=digest, signature=signature), binary
 
 class FirmwareDownload(HomeAssistantView):
     url = "/api/smartway_esp32_panel/firmware/{digest}"
@@ -249,6 +211,10 @@ async def start_update(hass, connection, message):
         connection.send_error(message["id"], "panel_unavailable",
                               "An update is already running" if status.online else "The panel is offline")
         return
+    cache = hass.data[CACHE_KEY]
+    if cache.phase:
+        connection.send_error(message["id"], "checking", "Wait for the firmware check to finish")
+        return
     api = hass.config.api
     if api is None or api.use_ssl:
         connection.send_error(message["id"], "local_http_unavailable", "The panel needs the local Home Assistant HTTP listener")
@@ -257,10 +223,13 @@ async def start_update(hass, connection, message):
         release, binary = await hass.async_add_executor_job(
             read_release, Path(hass.config.path(RELEASE_DIR))
         )
-    except (OSError, ValueError, TypeError, KeyError, InvalidSignature):
+    except (OSError, *INVALID):
         connection.send_error(message["id"], "invalid_release", "No complete SmartWay release is staged")
         return
 
+    if release["sequence"] != cache.available:
+        connection.send_error(message["id"], "release_changed", "Check for updates again before installing")
+        return
     if panel.removed:
         connection.send_error(message["id"], "unknown_panel", "The selected panel was removed")
         return

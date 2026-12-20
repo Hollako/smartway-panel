@@ -63,9 +63,11 @@ if ($LASTEXITCODE -ne 0) { throw 'USB image merge failed.' }
 
 ## Publish firmware updates
 
-Download the [signed v1.0.83 OTA package](https://github.com/Hollako/smartway-panel/tree/firmware-downloads/v1.0.83/ota) for an existing panel. Keep both filenames unchanged.
+For existing panels, integration 0.33.0 and later automatically downloads the verified package. Use **Firmware → Check for updates → Update Panel**.
 
-For a new build, use the firmware sequence from the build when running `sign_release.py --binary ... --sequence ... --output build/smartway-release`. The signing tool reads the existing OTA key from the ignored local path `release-keys/smartway-ota.pem`. Copy the signed package's hash-named binary to Home Assistant's `config/smartway_esp32_panel_releases/` directory first, then copy `release.json`. Open the panel's **Firmware** tab to apply the update.
+For a new build, use the firmware sequence from the build when running `sign_release.py --binary ... --sequence ... --output build/smartway-release`. The signing tool reads the existing OTA key from the ignored local path `release-keys/smartway-ota.pem`. Publish the hash-named binary and `release.json` under `v1.0.<sequence minus one>/ota/` on the `firmware-downloads` branch. Copy the same signed manifest to `latest.json` at the branch root in the same commit or after the binary is available. Never reuse a sequence for different firmware.
+
+For an offline installation, place the binary first and then `release.json` in Home Assistant's `config/smartway_esp32_panel_releases/` directory. **Check for updates** also revalidates this local cache.
 
 For a new USB installer, add a version directory to the `firmware-downloads` branch containing the merged image, checksum and matching flasher. Run the flasher with `-CheckImage` before publishing. Integration releases are managed separately under GitHub Releases.
 
