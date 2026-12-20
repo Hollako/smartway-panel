@@ -55,10 +55,6 @@ Windows over Wi-Fi received 846/904 replies (750 ms timeout, 6.42% loss). The lo
 After USB verification and restart, the same firmware reconnected to HA at 11.3 s. Only 1/5 initial pings succeeded. A later simultaneous run with a 1500 ms timeout received 30/30 each from the gateway and panel. Intermittent loss remains unresolved. Compare wired and mirrored traffic during a burst. Local logs are build/perm81-usb-r82-1797794352.log and build/perm81-gateway.log.
 ## Temporary on-panel logger (sequence 83)
 
-After preparing the Gen 1 panel tree, run `python instrument_gen1.py <prepared-directory>` once before building. This is opt-in. A fresh preparation omits the logger. The installed diagnostic uses normal MQTT startup and OTA validation. Use a sequence greater than 83 for the next standard update.
-
-The separate task outputs cumulative counters every five seconds over USB at 115200 baud. Run `python capture_gen1.py COM3 --hours 24` with pyserial to save filtered logs locally. Close other COM3 users first. Create the printed .stop file to release USB early. The capture also ends on disconnect, duration or size limit. No log is stored on panel flash.
-
-Compare poll and frame deltas, SPI and frame errors, ICMP requests/reply submissions, MQTT connection generation (odd when connected), and ages in seconds since MQTT data, layout application, UI and sender activity. A successful publish call does not prove broker delivery.
+The temporary logger and USB collector were removed in v1.0.83 (sequence 84). Their source remains in commit `d4f9a32`.
 
 Initial trace build/diag83-usb-r83-1797796545.log showed 623/625 Windows replies, one MQTT session and no observed SPI errors or RX overflow. The last sample before capture ended counted 623 echo requests and 623 reply submissions. No sustained outage reproduced.

@@ -1,5 +1,11 @@
 # Development history
 
+## Gen 1 firmware v1.0.83 and Home Assistant integration 0.32.0
+
+- Gen 1 now waits for complete CH390 Ethernet frames before starting RS485 bursts. This prevents a pause between the transmit buffer write and the send request.
+- Firmware sequence 84 removes the temporary USB logger. The Ethernet fix was tested on hardware in earlier builds. Intermittent ping loss remains under investigation.
+- The integration version advances to 0.32.0. Its behavior is unchanged. Install the signed firmware separately through the Firmware tab.
+
 ## Board bring-up and first firmware
 
 - Identified the development unit as the Portworld YC-SM43P Gen 1 wiring variant using the factory CH390 startup log and the vendor pinout. The initial Gen 2 target was provisional. The second panel and exact PCB silkscreen remain unverified.

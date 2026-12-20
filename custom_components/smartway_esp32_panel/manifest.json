@@ -1,7 +1,7 @@
 {
   "domain": "smartway_esp32_panel",
   "name": "SmartWay ESP32 Panel",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "documentation": "https://github.com/Hollako/smartway-panel#readme",
   "issue_tracker": "https://github.com/Hollako/smartway-panel/issues",
   "codeowners": ["@Hollako"],
