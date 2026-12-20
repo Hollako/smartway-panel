@@ -220,20 +220,160 @@ static esp_err_t frame_rx(esp_eth_mac_t *mac, uint8_t *data, uint32_t *len)
             file.write_text(code, encoding="utf8")
 
 
+def _panel_sensor_only(dst):
+    """Keep the AHT20 sampling and retry policy without demo LVGL callbacks."""
+    path = dst / "main/gui/ui_bg_task.c"
+    source = path.read_text(encoding="utf8")
+    if "smartway_environment_sample(c, rh);" not in source:
+        raise RuntimeError("Prepare SmartWay sensor forwarding before startup")
+    if "UI_BG_JOB_SAVE_TEMPS" not in source:
+        return
+    # The original queue only persisted temperatures for two demo pages.
+    source = _cut(source, "#define UI_EXTRA_TEMP_NS", "static SemaphoreHandle_t s_i2c_mux;")
+    source = _cut(source, "static int s_indoor_cached", "static TickType_t s_aht20_next_action;")
+    if "ui_bg_indoor_lvgl_cb" in source:
+        source = _cut(source, "static void ui_bg_indoor_lvgl_cb(", "static bool ui_bg_i2c_lock(")
+    source = source.replace("static uint32_t s_drop_cnt;", "")
+    source = source[:source.index("    const int ti =")] + """}
+
+static void smartway_sensor_task(void *arg)
+{
+    while (!s_aht20_disabled) {
+        ui_bg_aht20_poll();
+        if (s_aht20_disabled) break;
+        TickType_t wait = ui_bg_aht20_wait_ticks();
+        vTaskDelay(wait ? wait : pdMS_TO_TICKS(50));
+    }
+    vSemaphoreDelete(s_i2c_mux);
+    s_i2c_mux = NULL;
+    vTaskDelete(NULL);
+}
+#endif
+
+void ui_bg_task_init(void)
+{
+#if defined(CONFIG_AHT20_ENABLE) && CONFIG_AHT20_ENABLE
+    s_i2c_mux = xSemaphoreCreateMutex();
+    if (!s_i2c_mux || xTaskCreatePinnedToCore(smartway_sensor_task, "panel_sensor",
+            UI_BG_TASK_STACK, NULL, lvgl_rt_ui_bg_task_priority(), NULL, 1) != pdPASS) {
+        if (s_i2c_mux) vSemaphoreDelete(s_i2c_mux);
+        s_i2c_mux = NULL;
+        ESP_LOGE(TAG, "Could not start panel sensor task");
+    }
+#endif
+}
+"""
+    path.write_text(source, encoding="utf8")
+
+
+def _cut(source, begin, end, replacement=""):
+    """Remove a known vendor block, retaining its end marker."""
+    start = source.index(begin)
+    stop = source.index(end, start + len(begin))
+    return source[:start] + replacement + source[stop:]
+
+
+def _panel_sources(dst):
+    """Only build the drivers and theme helpers used by SmartWay."""
+    cmake = dst / "main/CMakeLists.txt"
+    code = cmake.read_text(encoding="utf8")
+    if "app/app_bus_bridge.c" in code:
+        code = _cut(code, "        # Peripherals / bus", "        # Board sensors",
+                    "        app/app_beep.c\n")
+        code = _cut(code, "# Hub UI: physical layout", "if(CONFIG_APP_USE_SPIFFS_UI_ASSETS)", """
+list(APPEND MAIN_SRCS
+        hub_ui/core/hub_ui.c
+        hub_ui/core/hub_font.c
+        hub_ui/core/hub_icons.c
+        "${UI_DIR}/palette.c"
+)
+""")
+        code = code.replace('        "fonts/lv_font_source_han_ambient_time_150.c"\n', '')
+        cmake.write_text(code, encoding="utf8")
+
+    # The demo's full-screen backgrounds are not SmartWay assets. Preserve
+    # the original SPIFFS layout for the icon decoder and existing OTA users.
+    project = dst / "CMakeLists.txt"
+    code = project.read_text(encoding="utf8")
+    old = "spiffs_create_partition_image(storage spiffs_image FLASH_IN_PROJECT)"
+    if old in code:
+        code = code.replace(old, """file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/spiffs_image/icons/nt"
+     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/smartway_assets/icons")
+spiffs_create_partition_image(storage "${CMAKE_CURRENT_BINARY_DIR}/smartway_assets" FLASH_IN_PROJECT)""")
+        project.write_text(code, encoding="utf8")
+
+
+def _panel_network_only(dst):
+    """SmartWay scans on demand and receives its clock from Home Assistant."""
+    board = dst / "components/board_bsp/src/board_ethernet_ch390.c"
+    code = board.read_text(encoding="utf8")
+    if "ui_runtime_set_network_info(" in code:
+        start = code.index("    uint8_t mac[6]", code.index("static void board_eth_got_ip_handler("))
+        code = code[:start] + code[code.index("\n}", start):]
+        board.write_text(code, encoding="utf8")
+
+    wifi = dst / "components/cloud_wifi/src/wifi_management.c"
+    code = wifi.read_text(encoding="utf8")
+    if "static void wifi_scan_task(" not in code:
+        return
+    for begin, end in (
+        ("/* esp_wifi_scan_get_ap_records()", "static const char *TAG"),
+        ("typedef struct {\n    char mac[18];", "typedef enum {\n    WIFI_SM_IDLE"),
+        ("static TaskHandle_t s_wifi_scan_task_handle", "static int s_retry_count"),
+        ("static bool s_time_task_started", "static bool s_saved_has_cred"),
+        ("static int s_wifi_dropdown_update_depth", "static SemaphoreHandle_t s_scan_mutex"),
+        ("typedef struct {\n    char *options;", "static void wifi_reconnect_timer_cb"),
+        ("        /* Wi-Fi not ready:", "        /* connect()"),
+        ("            /* Clear About page", "            break;"),
+        ("    if (esp_sntp_enabled())", "    if (s_reconnect_timer != NULL)"),
+        ("    /* Keep scan task lower priority", "    return ESP_OK;"),
+    ):
+        code = _cut(code, begin, end)
+    code = "".join(line for line in code.splitlines(True)
+                   if not any(token in line for token in (
+                       "wifi_post_status_to_ui(", "retry_ui =", "static bool s_background_scan",
+                       '#include "gui_task.h"', '#include "wifi_ui_font.h"', '#include "ui_runtime.h"')))
+    wifi.write_text(code, encoding="utf8")
+
+
 def apply_panel_network_start(dst):
     """Set SmartWay network and serial startup policy for fresh and cached builds."""
     path = dst / "main/main.c"
     source = path.read_text(encoding="utf8")
-    bridge = "        esp_err_t br_err = app_bus_bridge_start();"
-    manual = (
-        "        /* Keep Modbus available on demand without probing the RS485 bus. */\n"
-        "        app_bus_bridge_set_poll_enable(false);\n" + bridge
-    )
     updated = source
-    if manual not in updated:
-        if updated.count(bridge) != 1:
-            raise RuntimeError("Unexpected Portworld RS485 bridge startup code")
-        updated = updated.replace(bridge, manual)
+    if "    app_ui_start();" in updated:
+        updated = updated.replace("    app_ui_start();", """    /* SmartWay owns the screen. Only load shared Portworld widget resources. */
+    hub_font_init();
+    hub_ico_cache_init();
+    if (disp) {
+        const hub_palette_t *palette = hub_palette();
+        lv_disp_set_theme(disp, lv_theme_default_init(
+            disp, palette->accent, palette->alert, true, hub_font()));
+        hub_apply_screen_bg(lv_scr_act());
+    }""")
+    if "    hub_ico_cache_init();" not in updated or "    panel_start();" not in updated:
+        raise RuntimeError("Unexpected SmartWay dashboard startup")
+
+    # Keep the board, LVGL first refresh, watchdog and networking. Do not start
+    # the demo radio stack, dashboard queues, periodic heap logs or Modbus bridge.
+    for begin, end, keep in (
+        ("#if APP_FEATURE_BLE || APP_FEATURE_MESH", "#endif", ""),
+        ("#if defined(CONFIG_APP_ENABLE_RS485) && CONFIG_APP_ENABLE_RS485 &&", "#endif", ""),
+        ("    gui_task_init();", "    (void)app_health_monitor_start();",
+         "    ui_bg_task_init(); /* AHT20 samples for SmartWay */"),
+    ):
+        while begin in updated:
+            start = updated.index(begin)
+            stop = updated.index(end, start) + len(end)
+            updated = updated[:start] + keep + updated[stop:]
+    if updated.count("    ui_bg_task_init();") != 1:
+        raise RuntimeError("Missing sensor task")
+    updated = updated.replace("    ui_assets_warm_spiffs_png_cache();", "")
+    updated = updated.replace("#if defined(CONFIG_APP_USE_SPIFFS_UI_ASSETS) && CONFIG_APP_USE_SPIFFS_UI_ASSETS\n\n#endif\n", "")
+    updated = updated.replace("    ESP_ERROR_CHECK(app_low_power_init());\n", "")
+    _panel_sensor_only(dst)
+    _panel_network_only(dst)
+    _panel_sources(dst)
     original = "    ESP_ERROR_CHECK(wifi_management_start());\n    panel_start_mqtt();"
     replacement = (
         "    if (configured && *cfg_data.ssid) {\n"

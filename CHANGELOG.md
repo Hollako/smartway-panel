@@ -1,5 +1,12 @@
 # Development history
 
+## Gen 1 firmware v1.0.85 and Home Assistant integration 0.34.0
+
+- Start SmartWay directly. Keep the Portworld widget styles, fonts, icons, display, touch, backlight, sound and AHT20 sampling. Remove the demo home screen, navigation, clock, GUI queue, demo temperature storage, periodic heap logger and unused Bluetooth and serial services.
+- Keep Wi-Fi setup scans and reconnection. Drop vendor background scans and time updates. SmartWay uses Home Assistant time. RS485 and Modbus sources remain in the SDK for future builds.
+- Sequence 86 uses the existing OTA layout. New USB installs include only the widget icon directory in SPIFFS. OTA leaves existing storage and settings in place.
+- Integration 0.34.0 is a version bump. Install the firmware from the Firmware tab to apply the runtime changes.
+
 ## Gen 1 firmware v1.0.84
 
 - Disable automatic RS485 polling before the vendor bridge starts. The RS485 driver, Modbus RTU library and CH390 frame synchronization remain available. Bluetooth stays disabled.

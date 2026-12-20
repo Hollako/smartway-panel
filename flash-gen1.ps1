@@ -1,7 +1,7 @@
 param([switch]$CheckImage)
 
 $ErrorActionPreference = 'Stop'
-$version = 'v1.0.84'
+$version = 'v1.0.85'
 $fileName = "smartway-sm43p-gen1-$version-usb.bin"
 $image = Join-Path $PSScriptRoot $fileName
 if (!(Test-Path -LiteralPath $image -PathType Leaf)) {
