@@ -1,5 +1,10 @@
 # Development history
 
+## Gen 1 firmware v1.0.84
+
+- Disable automatic RS485 polling before the vendor bridge starts. The RS485 driver, Modbus RTU library and CH390 frame synchronization remain available. Bluetooth stays disabled.
+- Install firmware sequence 85 through the Firmware tab in Home Assistant integration 0.33.0. No integration update is required for users already on 0.33.0.
+
 ## Home Assistant integration 0.33.0
 
 - Home Assistant checks GitHub for signed Gen 1 firmware at startup, every six hours and on demand from the Firmware tab.

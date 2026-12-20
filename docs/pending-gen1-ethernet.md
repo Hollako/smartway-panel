@@ -58,3 +58,15 @@ After USB verification and restart, the same firmware reconnected to HA at 11.3 
 The temporary logger and USB collector were removed in v1.0.83 (sequence 84). Their source remains in commit `d4f9a32`.
 
 Initial trace build/diag83-usb-r83-1797796545.log showed 623/625 Windows replies, one MQTT session and no observed SPI errors or RX overflow. The last sample before capture ended counted 623 echo requests and 623 reply submissions. No sustained outage reproduced.
+
+## Follow-up on vendor services
+
+Source and build configuration review for the Gen 1 SmartWay target, without a live task trace:
+
+- Disable automatic Modbus polling with `app_bus_bridge_set_poll_enable(false)` before starting the worker. The queue timeout still wakes it every two seconds, but `do_poll_all` returns before initializing the port or reading registers. Keep the driver, explicit requests, and Ethernet frame lock. RS485 auto-init is already off.
+- The earlier unsynchronized pause could interrupt an Ethernet transaction. The link stayed up and the bypass trial still lost replies. The new change avoids unnecessary serial work. It does not prove that polling caused every loss.
+- Review the default Slate home page created by `app_ui_start` before SmartWay renders. It creates a clock timer with a one-second interval until the label is deleted. Preserve shared theme, font, icon, model and sensor initialization if skipping this page.
+- The vendor GUI queue handles callbacks and mostly blocks while idle. The background UI task also supplies AHT20 samples to SmartWay. Keep both until their dependencies are separated.
+- The health timer samples memory every minute. Automatic low-memory restart is disabled. Vendor MQTT, the Bluetooth radio stack, and vendor standby are inactive in this configuration. Wi-Fi time synchronization depends on a Wi-Fi connection.
+
+The local test build retained RS485 transactions and Modbus RTU read/write functions. A hardware check with an idle serial bus remains outstanding.

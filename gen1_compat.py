@@ -221,9 +221,19 @@ static esp_err_t frame_rx(esp_eth_mac_t *mac, uint8_t *data, uint32_t *len)
 
 
 def apply_panel_network_start(dst):
-    """Avoid reserving Wi-Fi DMA buffers on Ethernet-only installations."""
+    """Set SmartWay network and serial startup policy for fresh and cached builds."""
     path = dst / "main/main.c"
     source = path.read_text(encoding="utf8")
+    bridge = "        esp_err_t br_err = app_bus_bridge_start();"
+    manual = (
+        "        /* Keep Modbus available on demand without probing the RS485 bus. */\n"
+        "        app_bus_bridge_set_poll_enable(false);\n" + bridge
+    )
+    updated = source
+    if manual not in updated:
+        if updated.count(bridge) != 1:
+            raise RuntimeError("Unexpected Portworld RS485 bridge startup code")
+        updated = updated.replace(bridge, manual)
     original = "    ESP_ERROR_CHECK(wifi_management_start());\n    panel_start_mqtt();"
     replacement = (
         "    if (configured && *cfg_data.ssid) {\n"
@@ -231,10 +241,12 @@ def apply_panel_network_start(dst):
         "    }\n"
         "    panel_start_mqtt();"
     )
-    if replacement not in source:
-        if source.count(original) != 1:
+    if replacement not in updated:
+        if updated.count(original) != 1:
             raise RuntimeError("Unexpected SmartWay network startup code")
-        path.write_text(source.replace(original, replacement), encoding="utf8")
+        updated = updated.replace(original, replacement)
+    if updated != source:
+        path.write_text(updated, encoding="utf8")
 
 
 if __name__ == "__main__":

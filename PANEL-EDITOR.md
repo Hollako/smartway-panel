@@ -27,6 +27,8 @@ The panel should show a full-screen percentage during download and write, reboot
 
 ## To do later
 
+- [ ] Add an optional Bluetooth LE proxy for Home Assistant. Allow each panel to be enabled independently and measure memory use, Ethernet stability and touch response.
+- [ ] Add opt-in room presence detection using registered BLE tags. Compare signal strength across panels and filter brief fluctuations before changing rooms.
 - [ ] Verify the scrolling light-widget list on the Entrance hardware, including adding and removing widgets from Panel Manager.
 - [ ] Extend the widget layout to several area pages and add curtains, AC, and remote controls.
 - [ ] Discover SmartWay panels over MQTT. Show newly discovered panels as pending in Home Assistant. Let an administrator approve each panel before assigning its areas and widgets.

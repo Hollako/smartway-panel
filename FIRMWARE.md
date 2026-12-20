@@ -11,15 +11,15 @@ The vendor checkout, device backups, firmware binaries, and OTA private signing 
 
 ## First-time USB install on a Gen 1 panel
 
-Use the Windows flasher for a **YC-SM43P Gen 1 with 16 MB flash**. The merged image installs SmartWay v1.0.83 and overwrites the existing firmware and settings. Save a flash backup first if you need to restore the original software.
+Use the Windows flasher for a **YC-SM43P Gen 1 with 16 MB flash**. The merged image installs SmartWay v1.0.84 and overwrites the existing firmware and settings. Save a flash backup first if you need to restore the original software.
 
 ### Download and flash on another Windows PC
 
-Save these three v1.0.83 files in the same folder.
+Save these three v1.0.84 files in the same folder.
 
-- [USB firmware image](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.83/smartway-sm43p-gen1-v1.0.83-usb.bin)
-- [SHA-256 checksum](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.83/smartway-sm43p-gen1-v1.0.83-usb.bin.sha256)
-- [PowerShell flasher](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.83/flash-gen1.ps1)
+- [USB firmware image](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.84/smartway-sm43p-gen1-v1.0.84-usb.bin)
+- [SHA-256 checksum](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.84/smartway-sm43p-gen1-v1.0.84-usb.bin.sha256)
+- [PowerShell flasher](https://raw.githubusercontent.com/Hollako/smartway-panel/firmware-downloads/v1.0.84/flash-gen1.ps1)
 
 The [v1.0.60 installer](https://github.com/Hollako/smartway-panel/tree/firmware-downloads/v1.0.60) is also available.
 
@@ -42,11 +42,11 @@ Unblock-File -LiteralPath .\flash-gen1.ps1
 
 ### Prepare the USB image from source
 
-The merged image and its checksum are generated locally under `build\`. Set up the Gen 1 build as described below, then run these commands from the project folder. Set the release sequence and version for your build before publishing. The values below correspond to the v1.0.83 release.
+The merged image and its checksum are generated locally under `build\`. Set up the Gen 1 build as described below, then run these commands from the project folder. Set the release sequence and version for your build before publishing. The values below correspond to the v1.0.84 release.
 
 ```powershell
-$version = 'v1.0.81'
-.\build-windows.ps1 -Target setup -ReleaseSequence 84
+$version = 'v1.0.84'
+.\build-windows.ps1 -Target setup -ReleaseSequence 85
 $python = 'C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe'
 $output = 'C:\esp\sm43g1setup\build'
 $image = Join-Path $PWD "build\smartway-sm43p-gen1-$version-usb.bin"
