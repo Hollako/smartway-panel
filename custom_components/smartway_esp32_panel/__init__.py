@@ -1,6 +1,7 @@
 """HA-owned bindings and state for SmartWay wall panels."""
 import asyncio
 from base64 import b64decode, b64encode
+from copy import deepcopy
 from datetime import timedelta
 import gzip
 from hashlib import sha256
@@ -461,6 +462,8 @@ class Panel:
             self.unsubscribe_state()
         entities = [entity_id for page in saved_pages(self.options)
                     for widget in page["widgets"] if (entity_id := self.entity_id(widget))]
+        if (motion := self.options.get("motion_sensor")) and motion not in entities:
+            entities.append(motion)
         self.unsubscribe_state = (
             async_track_state_change_event(self.hass, entities, self.changed)
             if entities else None
@@ -476,7 +479,15 @@ class Panel:
 
     async def changed(self, _event):
         async with self.lock:
+            if self.removed:
+                return
             event_data = getattr(_event, "data", None)
+            if event_data and event_data.get("entity_id") == self.options.get("motion_sensor"):
+                new, old = event_data.get("new_state"), event_data.get("old_state")
+                if new and new.state == "on" and (not old or old.state != "on"):
+                    await mqtt.async_publish(self.hass, f"{self.topic}/display/set",
+                                             '{"on":true}', qos=0, retain=False)
+                return
             if event_data and str(event_data.get("entity_id", "")).startswith("climate."):
                 entity_id = event_data["entity_id"]
                 cached = self.climate_setpoints.get(entity_id, "")
@@ -1017,6 +1028,7 @@ SCENES_PAGE_SETTINGS = {
 }
 
 DISPLAY_SETTINGS = {
+    vol.Optional("motion_sensor"): vol.Any("", vol.Match(r"^binary_sensor\.[a-z0-9_]+\Z")),
     vol.Optional("screen_off_seconds"): vol.Any(0, vol.All(int, vol.Range(min=15, max=86400))),
     vol.Optional("click_sound"): bool,
     vol.Optional("home_columns"): vol.In((0, 2, 3)),
@@ -1096,7 +1108,8 @@ async def editor(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/panel_backup",
     PANEL_FIELD: PANEL_VALUE,
-    vol.Optional("restore"): PANEL_BACKUP,
+    vol.Exclusive("restore", "configuration_source"): PANEL_BACKUP,
+    vol.Exclusive("copy_from", "configuration_source"): PANEL_VALUE,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -1104,23 +1117,25 @@ async def panel_backup(hass, connection, msg):
     panel = selected_panel(hass, connection, msg)
     if panel is None:
         return
+    backup = msg.get("restore")
+    if (source_id := msg.get("copy_from")) is not None:
+        source = selected_panel(hass, connection, {**msg, "panel_id": source_id})
+        if source is None:
+            return
+        if source is panel:
+            connection.send_error(msg["id"], "same_panel", "Choose a different source panel.")
+            return
+        async with source.lock:
+            if source.removed:
+                connection.send_error(msg["id"], "unknown_panel", "The source panel was removed.")
+                return
+            backup = deepcopy(export_panel_configuration(source))
     async with panel.lock:
         if panel.removed:
             connection.send_error(msg["id"], "unknown_panel", "The selected panel was removed")
             return
-        backup = msg.get("restore")
         if backup is None:
-            options = panel.options
-            settings = {field.schema: options[field.schema] for field in DISPLAY_SETTINGS if field.schema in options}
-            settings["pages"] = saved_pages(options)
-            active_areas = {HOME_AREA, *(page["area"] for page in settings["pages"])}
-            connection.send_result(msg["id"], {
-                "format": PANEL_BACKUP_FORMAT,
-                "version": PANEL_BACKUP_VERSION,
-                "source_panel": panel.id,
-                "settings": settings,
-                "photos": {area: photo["pixels"] for area, photo in panel.photos.items() if area in active_areas},
-            })
+            connection.send_result(msg["id"], export_panel_configuration(panel))
             return
         if panel.firmware.busy:
             connection.send_error(msg["id"], "panel_busy", "Wait for the firmware update to finish")
@@ -1150,6 +1165,20 @@ async def panel_backup(hass, connection, msg):
             # The next heartbeat will send the restored settings.
             pass
         connection.send_result(msg["id"])
+
+
+def export_panel_configuration(panel):
+    options = panel.options
+    settings = {field.schema: options[field.schema] for field in DISPLAY_SETTINGS if field.schema in options}
+    settings["pages"] = saved_pages(options)
+    active_areas = {HOME_AREA, *(page["area"] for page in settings["pages"])}
+    return {
+        "format": PANEL_BACKUP_FORMAT,
+        "version": PANEL_BACKUP_VERSION,
+        "source_panel": panel.id,
+        "settings": settings,
+        "photos": {area: photo["pixels"] for area, photo in panel.photos.items() if area in active_areas},
+    }
 
 
 def restore_backup(hass, backup):
@@ -1268,7 +1297,7 @@ async def edit_panel(hass, connection, msg, panel):
         except HomeAssistantError:
             pass
     panel_settings = {key: msg[key] for key in (
-        "screen_off_seconds", "click_sound", "theme", "screensaver", "home_columns", "home_title"
+        "screen_off_seconds", "click_sound", "theme", "screensaver", "home_columns", "home_title", "motion_sensor"
     ) if key in msg}
     if settings is not None:
         panel_settings["scenes_page"] = settings
@@ -1285,7 +1314,10 @@ async def edit_panel(hass, connection, msg, panel):
             panel.climate_menu = None
         if settings is not None and settings != panel.options.get("scenes_page"):
             panel.commands.clear()
+        motion_changed = options.get("motion_sensor", "") != panel.options.get("motion_sensor", "")
         panel.save_options(options)
+        if motion_changed:
+            panel.listen()
         try:
             await panel.publish()
         except HomeAssistantError:
@@ -1302,6 +1334,10 @@ async def edit_panel(hass, connection, msg, panel):
         "home_supported": (panel.firmware.installed or 0) >= 45,
         "screen_off_seconds": panel.options.get("screen_off_seconds", 0),
         "click_sound": panel.options.get("click_sound", True),
+        "motion_sensor": panel.options.get("motion_sensor", ""),
+        "motion_sensors": [{"id": state.entity_id, "name": state.name}
+                           for state in hass.states.async_all("binary_sensor")
+                           if state.attributes.get("device_class") in ("motion", "occupancy", "presence")],
         "theme": panel.options.get("theme", "slate"),
         "screensaver": panel.options.get("screensaver", SCREENSAVER_DEFAULTS),
         "weather_entities": [{"id": state.entity_id, "name": state.name}
@@ -1458,7 +1494,7 @@ async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
         hass, "smartway-esp32-panel", "smartway-esp32-panel",
         sidebar_title="SmartWay Panel", sidebar_icon="mdi:tablet-dashboard",
-        module_url=f"{SCRIPT}?v=30", require_admin=True,
+        module_url=f"{SCRIPT}?v=34", require_admin=True,
     )
     return True
 

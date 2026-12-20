@@ -17,6 +17,87 @@ function widgetTabForDomain(domain) {
   return domain === "fan" ? "switch" : domain;
 }
 
+function addEntitySearch(select) {
+  const previous = select.previousElementSibling;
+  if (previous?.matches("[data-entity-picker]")) previous.remove();
+  const picker = document.createElement("div");
+  picker.dataset.entityPicker = "";
+  picker.innerHTML = `<button type="button" data-entity-trigger aria-expanded="false"></button>
+    <div data-entity-menu hidden>
+      <input type="search" aria-label="Search name or entity ID" placeholder="Search name or entity ID">
+      <div data-entity-options></div>
+    </div>`;
+  const trigger = picker.querySelector("[data-entity-trigger]");
+  const menu = picker.querySelector("[data-entity-menu]");
+  const search = picker.querySelector("input");
+  const list = picker.querySelector("[data-entity-options]");
+  const sync = () => {
+    trigger.textContent = select.selectedOptions[0]?.text || "Select an entity";
+    trigger.disabled = select.disabled;
+  };
+  const close = (focus = false) => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (focus) trigger.focus();
+  };
+  const render = () => {
+    const query = search.value.trim().toLowerCase();
+    const matches = [...select.options].filter(option =>
+      !option.disabled && `${option.text} ${option.dataset.entityId ?? option.value}`.toLowerCase().includes(query));
+    list.replaceChildren();
+    if (!matches.length) list.textContent = "No matching entities";
+    for (const option of matches) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.textContent = option.text;
+      choice.setAttribute("aria-current", String(option.value === select.value));
+      choice.onclick = () => {
+        const changed = select.value !== option.value;
+        select.value = option.value;
+        sync();
+        close(true);
+        if (changed) select.dispatchEvent(new Event("change", {bubbles: true}));
+      };
+      list.append(choice);
+    }
+  };
+  trigger.onclick = () => {
+    if (!menu.hidden) return close(true);
+    search.value = "";
+    render();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    search.focus();
+  };
+  search.oninput = render;
+  search.onkeydown = event => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      list.querySelector("button")?.focus();
+    }
+  };
+  picker.onkeydown = event => {
+    if (event.key === "Escape" && !menu.hidden) {
+      event.stopPropagation();
+      close(true);
+    }
+  };
+  picker.onfocusout = event => {
+    if (!picker.contains(event.relatedTarget)) close();
+  };
+  select.hidden = true;
+  select.before(picker);
+  select.onfocus = () => trigger.focus();
+  const observer = new MutationObserver(() => {
+    if (!picker.isConnected) return observer.disconnect();
+    sync();
+    if (select.disabled) close();
+  });
+  observer.observe(select, {attributes: true, attributeFilter: ["disabled"]});
+  sync();
+  return trigger;
+}
+
 class SmartWayPanelEditor extends HTMLElement {
   set hass(hass) {
     this.homeAssistant = hass;
@@ -96,6 +177,30 @@ class SmartWayPanelEditor extends HTMLElement {
           display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
           gap: 16px; align-items: end;
         }
+        smartway-esp32-panel [data-motion-row] { grid-column: 1 / -1; }
+        smartway-esp32-panel [data-display-card] {
+          margin-block: 12px; padding: 16px; min-width: 0;
+          border: 1px solid var(--divider-color, #555); border-radius: 12px;
+          background: var(--card-background-color, var(--primary-background-color));
+        }
+        smartway-esp32-panel [data-display-card] h3 { margin: 0 0 12px; }
+        smartway-esp32-panel [data-display-card] p { margin: 8px 0 0; }
+        smartway-esp32-panel [data-display-card] p:empty { display: none; }
+        smartway-esp32-panel [data-display-card] > [data-actions] { margin-top: 12px; }
+        smartway-esp32-panel [data-entity-picker] { position: relative; min-width: 0; }
+        smartway-esp32-panel [data-entity-trigger] {
+          width: 100%; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        smartway-esp32-panel [data-entity-trigger]::after { content: "▾"; float: inline-end; margin-inline-start: 8px; }
+        smartway-esp32-panel [data-entity-menu] {
+          position: absolute; inset-inline: 0; top: calc(100% + 4px); z-index: 5;
+          padding: 8px; background: var(--card-background-color, #242424);
+          border: 1px solid var(--divider-color); border-radius: 8px; box-shadow: 0 4px 12px #0005;
+        }
+        smartway-esp32-panel [data-entity-menu] input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+        smartway-esp32-panel [data-entity-options] { max-height: 220px; overflow: auto; }
+        smartway-esp32-panel [data-entity-options] button { width: 100%; text-align: start; }
+        smartway-esp32-panel [data-entity-options] button[aria-current="true"] { border-color: var(--primary-color); }
         @media (max-width: 640px) {
           smartway-esp32-panel [data-workspace] { grid-template-columns: minmax(0, 1fr); gap: 18px; }
           smartway-esp32-panel [data-panel-sidebar] { border-inline-end: 0; padding-inline-end: 0; }
@@ -203,33 +308,14 @@ class SmartWayPanelEditor extends HTMLElement {
         </section>
         </div>
         <section id="smartway-display" role="tabpanel" aria-labelledby="smartway-display-tab" hidden>
-          <div data-display-heading>
-            <h2>Display</h2>
-            <button type="button" data-remove-panel title="Remove Panel" aria-label="Remove Panel">×</button>
-          </div>
-          <p data-remove-status role="status"></p>
-          <label>Panel ID<input data-display-panel-id readonly></label>
-          <section>
-            <h3>Panel backup</h3>
-            <div data-actions>
-              <button type="button" data-export-panel disabled>Download backup</button>
-              <button type="button" data-import-panel disabled>Restore backup</button>
-              <input type="file" data-panel-backup-file accept=".json,application/json" hidden>
-            </div>
-            <p data-panel-backup-status role="status"></p>
-          </section>
+          <h2>Display</h2>
+          <section data-display-card>
+          <h3>Screen and wake</h3>
           <div data-display-fields>
             <label>Turn screen off after (seconds)
               <input type="number" data-screen-off min="0" max="86400" step="1" required disabled>
             </label>
             <label data-check><input type="checkbox" data-click-sound disabled>Click sound</label>
-            <label>Home page
-              <select data-home-columns disabled>
-                <option value="0">Off</option>
-                <option value="2">2 areas per row</option>
-                <option value="3">3 areas per row</option>
-              </select>
-            </label>
             <label>Theme
               <select data-theme disabled>
                 <option value="slate">Slate</option>
@@ -238,20 +324,13 @@ class SmartWayPanelEditor extends HTMLElement {
                 <option value="teal">Teal</option>
               </select>
             </label>
-            <label>Home page title
-              <input data-home-title maxlength="36" placeholder="Home" disabled>
+            <label data-motion-row>Remote motion sensor
+              <select data-motion-sensor disabled><option value="">None</option></select>
             </label>
           </div>
-          <div data-actions>
-            <label>Home page header photo<input type="file" data-home-photo accept="image/*" disabled></label>
-            <button type="button" data-remove-home-photo disabled>Remove photo</button>
-          </div>
-          <p data-home-photo-status role="status"></p>
-          <section data-scenes-page-settings hidden>
-            <h3>Scenes page</h3>
-            <label data-check><input type="checkbox" data-enable-scenes-page>Enable Scenes page</label>
-          </section>
           <p>Use 0 to keep the screen on, or enter at least 15 seconds.</p>
+          </section>
+          <section data-display-card>
           <h3>Screensaver</h3>
           <div data-display-fields>
             <label>Clock
@@ -274,6 +353,49 @@ class SmartWayPanelEditor extends HTMLElement {
               </select>
             </label>
           </div>
+          </section>
+          <section data-display-card>
+            <h3>Home page</h3>
+            <div data-display-fields>
+              <label>Areas per row
+                <select data-home-columns disabled>
+                  <option value="0">Off</option>
+                  <option value="2">2 areas per row</option>
+                  <option value="3">3 areas per row</option>
+                </select>
+              </label>
+              <label>Home page title<input data-home-title maxlength="36" placeholder="Home" disabled></label>
+            </div>
+            <div data-actions>
+              <label>Home page header photo<input type="file" data-home-photo accept="image/*" disabled></label>
+              <button type="button" data-remove-home-photo disabled>Remove photo</button>
+            </div>
+            <p data-home-photo-status role="status"></p>
+          </section>
+          <section data-display-card data-scenes-page-settings hidden>
+            <h3>Scenes page</h3>
+            <label data-check><input type="checkbox" data-enable-scenes-page>Enable Scenes page</label>
+          </section>
+          <section data-display-card>
+            <div data-display-heading>
+              <h3>Panel and backup</h3>
+              <button type="button" data-remove-panel title="Remove Panel" aria-label="Remove Panel">×</button>
+            </div>
+            <p>Panel ID: <strong data-display-panel-id></strong></p>
+            <div data-actions>
+              <button type="button" data-export-panel disabled>Download backup</button>
+              <button type="button" data-import-panel disabled>Restore backup</button>
+              <input type="file" data-panel-backup-file accept=".json,application/json" hidden>
+            </div>
+            <p data-panel-backup-status role="status"></p>
+            <div data-actions>
+              <label>Copy configuration from
+                <select data-copy-source disabled><option value="">Select another panel</option></select>
+              </label>
+              <button type="button" data-copy-panel disabled>Copy configuration</button>
+            </div>
+            <p data-remove-status role="status"></p>
+          </section>
           <p data-display-status role="status"></p>
         </section>
         <section id="smartway-firmware" role="tabpanel" aria-labelledby="smartway-firmware-tab" hidden>
@@ -343,7 +465,7 @@ class SmartWayPanelEditor extends HTMLElement {
       this.page.widgets.push({entity: entity.id, label: ""});
       this.renderWidgets();
       [...this.querySelectorAll("[data-widget-entity]")]
-        .find(card => card.dataset.widgetEntity === entity.id)?.querySelector("select")?.focus();
+        .find(card => card.dataset.widgetEntity === entity.id)?.querySelector("[data-entity-trigger]")?.focus();
     };
     this.querySelector("[data-apply]").onclick = () => {
       if (this.activePanelTab === "smartway-display-tab") this.saveDisplay();
@@ -354,6 +476,9 @@ class SmartWayPanelEditor extends HTMLElement {
     this.querySelector("[data-ota-start]").onclick = () => this.startUpdate();
     this.querySelector("[data-remove-panel]").onclick = () => this.removePanel();
     this.querySelector("[data-export-panel]").onclick = () => this.backupPanel();
+    const copySource = this.querySelector("[data-copy-source]");
+    copySource.onchange = () => this.updateButtons();
+    this.querySelector("[data-copy-panel]").onclick = () => this.backupPanel(null, copySource.value);
     const backupFile = this.querySelector("[data-panel-backup-file]");
     this.querySelector("[data-import-panel]").onclick = () => backupFile.click();
     backupFile.onchange = () => {
@@ -451,7 +576,7 @@ class SmartWayPanelEditor extends HTMLElement {
       this.preparingAreaPhoto || this.preparingHomePhoto;
   }
 
-  async backupPanel(file) {
+  async backupPanel(file, sourceId) {
     if (!this.panelId || this.panelActionPending()) return;
     const id = this.panelId;
     const name = this.panels.find(panel => panel.id === id)?.name ?? id;
@@ -460,7 +585,7 @@ class SmartWayPanelEditor extends HTMLElement {
     status.textContent = "";
     this.updateButtons();
     try {
-      if (!file) {
+      if (!file && !sourceId) {
         const backup = await this.panelWS("panel_backup");
         const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], {type: "application/json"}));
         const link = document.createElement("a");
@@ -471,24 +596,31 @@ class SmartWayPanelEditor extends HTMLElement {
         status.textContent = "Backup downloaded.";
         return;
       }
-      if (file.size > 2500000) throw new Error("The backup file is too large.");
-      let backup;
-      try {
-        backup = JSON.parse(await file.text());
-      } catch {
-        throw new Error("Choose a SmartWay panel backup JSON file.");
+      if (sourceId) {
+        const source = this.panels.find(panel => panel.id === sourceId);
+        if (!source || sourceId === id) return;
+        if (!window.confirm(`Copy the saved configuration from ${source.name} (${source.id}) to ${name} (${id})? This replaces the destination’s settings, photos, and unapplied edits.`)) return;
+        await this.panelWS("panel_backup", {copy_from: sourceId});
+      } else {
+        if (file.size > 2500000) throw new Error("The backup file is too large.");
+        let backup;
+        try {
+          backup = JSON.parse(await file.text());
+        } catch {
+          throw new Error("Choose a SmartWay panel backup JSON file.");
+        }
+        if (backup?.format !== "smartway-panel" || backup.version !== 1 ||
+            typeof backup.source_panel !== "string") {
+          throw new Error("This file is not a supported SmartWay panel backup.");
+        }
+        if (!window.confirm(`Restore the backup from ${backup.source_panel} to ${name}? This replaces the selected panel’s saved settings, photos, and any unapplied edits.`)) return;
+        await this.panelWS("panel_backup", {restore: backup});
       }
-      if (backup?.format !== "smartway-panel" || backup.version !== 1 ||
-          typeof backup.source_panel !== "string") {
-        throw new Error("This file is not a supported SmartWay panel backup.");
-      }
-      if (!window.confirm(`Restore the backup from ${backup.source_panel} to ${name}? This replaces the selected panel’s saved settings, photos, and any unapplied edits.`)) return;
-      await this.panelWS("panel_backup", {restore: backup});
       this.pendingAreaPhotos.clear();
       this.pendingHomePhoto = undefined;
       this.layoutConfirmation = null;
       await this.load();
-      status.textContent = `Backup restored to ${name}.`;
+      status.textContent = sourceId ? `Configuration copied to ${name}.` : `Backup restored to ${name}.`;
     } catch (error) {
       status.textContent = error.message ?? "Unable to complete the panel backup operation.";
     } finally {
@@ -522,7 +654,7 @@ class SmartWayPanelEditor extends HTMLElement {
 
   resetPanel(id) {
     this.panelId = id;
-    this.querySelector("[data-display-panel-id]").value = id ?? "";
+    this.querySelector("[data-display-panel-id]").textContent = id ?? "—";
     this.querySelector("[data-panel-backup-status]").textContent = "";
     this.firmwareRequest = undefined;
     this.showFirmwareUpdate();
@@ -683,6 +815,15 @@ class SmartWayPanelEditor extends HTMLElement {
       if (!binding) this.querySelector("[data-home-title]").value = this.data.home_title ?? "";
       if (!binding) this.querySelector("[data-theme]").value = this.data.theme ?? "slate";
       if (!binding) {
+        const motion = this.querySelector("[data-motion-sensor]");
+        const selected = this.data.motion_sensor ?? "";
+        const sensors = (this.data.motion_sensors ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+        motion.replaceChildren(new Option("None", ""), ...sensors.map(({id, name}) => new Option(`${name} (${id})`, id)));
+        if (selected && !sensors.some(({id}) => id === selected))
+          motion.append(new Option(`Unavailable (${selected})`, selected));
+        motion.value = selected;
+        motion.disabled = this.data.motion_sensors === undefined;
+        addEntitySearch(motion);
         const saver = this.data.screensaver ?? {mode: "off", delay: 15, weather: ""};
         this.querySelector("[data-saver-mode]").value = saver.mode;
         this.querySelector("[data-saver-delay]").value = saver.delay;
@@ -693,6 +834,7 @@ class SmartWayPanelEditor extends HTMLElement {
         if (saver.weather && !entities.some(({id}) => id === saver.weather))
           weather.append(new Option(`Unavailable (${saver.weather})`, saver.weather));
         weather.value = saver.weather;
+        addEntitySearch(weather);
         this.updateScreensaverFields();
       }
       this.querySelector("[data-screen-off]").disabled = false;
@@ -754,7 +896,7 @@ class SmartWayPanelEditor extends HTMLElement {
 
   displaySettingsSnapshot() {
     const selectors = [
-      "[data-screen-off]", "[data-click-sound]", "[data-theme]", "[data-home-columns]",
+      "[data-screen-off]", "[data-click-sound]", "[data-motion-sensor]", "[data-theme]", "[data-home-columns]",
       "[data-home-title]", "[data-saver-mode]", "[data-saver-delay]", "[data-saver-weather]",
       "[data-saver-format]",
     ];
@@ -769,6 +911,7 @@ class SmartWayPanelEditor extends HTMLElement {
     if (this.busy || this.savingDisplay || this.removingPanel || this.preparingHomePhoto || !this.data) return;
     const input = this.querySelector("[data-screen-off]");
     const sound = this.querySelector("[data-click-sound]");
+    const motion = this.querySelector("[data-motion-sensor]");
     const theme = this.querySelector("[data-theme]");
     const home = this.querySelector("[data-home-columns]");
     const title = this.querySelector("[data-home-title]");
@@ -791,9 +934,10 @@ class SmartWayPanelEditor extends HTMLElement {
     }
     const saveHome = !home.disabled;
     const saveTitle = !title.disabled;
+    const saveMotion = !motion.disabled;
     const photo = this.pendingHomePhoto;
     const fields = [input, sound, theme, mode, delay, weather, format,
-      ...(saveHome ? [home] : []), ...(saveTitle ? [title] : [])];
+      ...(saveHome ? [home] : []), ...(saveTitle ? [title] : []), ...(saveMotion ? [motion] : [])];
     this.savingDisplay = true;
     this.renderScenesPage();
     this.updateButtons();
@@ -802,6 +946,7 @@ class SmartWayPanelEditor extends HTMLElement {
     try {
       const result = await this.panelWS("editor", {
         screen_off_seconds: input.valueAsNumber, click_sound: sound.checked,
+        ...(saveMotion ? {motion_sensor: motion.value} : {}),
         theme: theme.value, ...(saveHome ? {home_columns: Number(home.value)} : {}),
         ...(saveTitle ? {home_title: title.value} : {}),
         ...(this.scenesPage ? {scenes_page: this.scenesPage} : {}),
@@ -811,6 +956,7 @@ class SmartWayPanelEditor extends HTMLElement {
       });
       input.value = result.screen_off_seconds;
       sound.checked = result.click_sound;
+      if (saveMotion) motion.value = result.motion_sensor;
       theme.value = result.theme;
       if (saveHome) home.value = result.home_columns;
       if (saveTitle) title.value = result.home_title;
@@ -1065,6 +1211,7 @@ class SmartWayPanelEditor extends HTMLElement {
     const option = ({id, name, entity_id}) => new Option(`${name} (${entity_id})`, id);
     const picker = section.querySelector("[data-scene-picker]");
     picker.replaceChildren(new Option("Select a scene", ""), ...available.map(option));
+    const trigger = addEntitySearch(picker);
     const pickerLabel = picker.closest("label");
     const add = section.querySelector("[data-add-scene]");
     pickerLabel.hidden = true;
@@ -1073,14 +1220,14 @@ class SmartWayPanelEditor extends HTMLElement {
     add.onclick = () => {
       pickerLabel.hidden = !pickerLabel.hidden;
       add.setAttribute("aria-expanded", String(!pickerLabel.hidden));
-      if (!pickerLabel.hidden) picker.focus();
+      if (!pickerLabel.hidden) trigger.focus();
     };
     picker.onchange = () => {
       if (add.disabled || !picker.value) return;
       page.scenes = [...scenes, {entity: picker.value, label: "", icon: ""}];
       refresh();
       this.updateButtons();
-      section.querySelector("[data-scene-list] fieldset:last-child select")?.focus();
+      section.querySelector("[data-scene-list] fieldset:last-child [data-entity-trigger]")?.focus();
     };
 
     const list = section.querySelector("[data-scene-list]");
@@ -1107,9 +1254,10 @@ class SmartWayPanelEditor extends HTMLElement {
         scene.entity = select.value;
         refresh();
         this.updateButtons();
-        list.children[index]?.querySelector("select")?.focus();
+        list.children[index]?.querySelector("[data-entity-trigger]")?.focus();
       };
-      const [label, icon] = card.querySelectorAll("input");
+      const [label, icon] = card.querySelectorAll("input[maxlength]");
+      addEntitySearch(select);
       label.value = scene.label;
       icon.value = scene.icon;
       label.oninput = () => { scene.label = label.value; this.updateButtons(); };
@@ -1174,7 +1322,9 @@ class SmartWayPanelEditor extends HTMLElement {
       select.append(...options.map(candidate => {
         const name = this.entityDisplayName(candidate);
         const area = candidate.areaName && candidate.areaId !== this.activeArea ? ` (${candidate.areaName})` : "";
-        return new Option(name + area, candidate.id);
+        const option = new Option(name + area, candidate.id);
+        option.dataset.entityId = candidate.entity_id ?? candidate.id;
+        return option;
       }));
       select.value = widget.entity;
       select.onchange = () => {
@@ -1183,7 +1333,8 @@ class SmartWayPanelEditor extends HTMLElement {
         delete widget.ac_buttons;
         this.renderWidgets();
       };
-      const label = card.querySelector("input");
+      const label = card.querySelector("input[maxlength]");
+      addEntitySearch(select);
       label.value = widget.label;
       label.oninput = () => { widget.label = label.value; this.updateButtons(); };
       const remove = card.querySelector("[data-remove-widget]");
@@ -1296,6 +1447,7 @@ class SmartWayPanelEditor extends HTMLElement {
       if (!targets.some(target => target.entity_id === button.target))
         select.append(new Option(button.target, button.target));
       select.value = button.target;
+      addEntitySearch(select);
       select.onchange = () => { button.target = select.value; this.updateButtons(); };
       row.querySelector("button").onclick = () => {
         widget.ac_buttons = buttons.filter(item => item !== button);
@@ -1359,6 +1511,18 @@ class SmartWayPanelEditor extends HTMLElement {
     const panelActionDisabled = !this.panelId || Boolean(this.panelActionPending());
     for (const selector of ["[data-remove-panel]", "[data-export-panel]", "[data-import-panel]"])
       this.querySelector(selector).disabled = panelActionDisabled;
+    const copySource = this.querySelector("[data-copy-source]");
+    const sources = (this.panels ?? []).filter(panel => panel.id !== this.panelId);
+    const sourceChoices = JSON.stringify(sources.map(({id, name}) => [id, name]));
+    if (copySource.dataset.choices !== sourceChoices) {
+      const prior = copySource.value;
+      copySource.replaceChildren(new Option("Select another panel", ""), ...sources.map(
+        ({id, name}) => new Option(`${name} (${id})`, id)));
+      if (sources.some(panel => panel.id === prior)) copySource.value = prior;
+      copySource.dataset.choices = sourceChoices;
+    }
+    copySource.disabled = panelActionDisabled || !sources.length;
+    this.querySelector("[data-copy-panel]").disabled = copySource.disabled || !copySource.value;
     this.querySelector("[data-add-area]").disabled = this.areaPicker.disabled || !this.areaPicker.value;
     const widgets = this.page?.widgets ?? [];
     this.querySelector("[data-add-widget]").disabled = this.busy || !this.page ||
